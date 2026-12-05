@@ -1,17 +1,22 @@
 //! `/sys/class/power_supply/BAT0/uevent` and `AC/online` → a battery reading.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use statsbar_core::battery::{BatteryInfo, parse_uevent};
+use statsbar_core::battery::{
+    AdapterInfo, BatteryIdentity, BatteryInfo, parse_ucsi_uevent, parse_uevent,
+    parse_uevent_identity,
+};
 use statsbar_core::sysfs::parse_bool;
 
-use crate::procfile::{ProcFile, invalid_data};
+use crate::cpu_details::Problem;
+use crate::procfile::{ProcFile, Reopening, invalid_data};
 
 /// This laptop's supplies (roadmap requirement 5). One `uevent` read is one ACPI call, where
 /// reading the attributes one by one would be ten.
 const BATTERY: &str = "sys/class/power_supply/BAT0/uevent";
 const ADAPTER: &str = "sys/class/power_supply/AC/online";
+const UCSI_ADAPTER: &str = "sys/class/power_supply/ucsi-source-psy-USBC000:001/uevent";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BatteryReading {
@@ -55,5 +60,42 @@ impl BatteryReader {
             info,
             adapter_online,
         })
+    }
+}
+
+pub struct BatteryDetailsReader {
+    root: PathBuf,
+    identity: Option<BatteryIdentity>,
+    ucsi: Reopening,
+}
+
+impl BatteryDetailsReader {
+    pub fn new(root: &Path) -> BatteryDetailsReader {
+        BatteryDetailsReader {
+            root: root.to_owned(),
+            identity: None,
+            ucsi: Reopening::new(root.join(UCSI_ADAPTER)),
+        }
+    }
+
+    pub fn read(&mut self) -> (BatteryIdentity, Option<AdapterInfo>, Vec<Problem>) {
+        let mut problems = Vec::new();
+        if self.identity.is_none() {
+            match ProcFile::open(&self.root.join(BATTERY))
+                .and_then(|mut file| file.read().map(parse_uevent_identity))
+            {
+                Ok(identity) => self.identity = Some(identity),
+                Err(error) => problems.push(("battery identity", error)),
+            }
+        }
+        let adapter = match self.ucsi.read(parse_ucsi_uevent) {
+            Ok(info) => Some(info),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => {
+                problems.push(("usb-c adapter", error));
+                None
+            }
+        };
+        (self.identity.clone().unwrap_or_default(), adapter, problems)
     }
 }

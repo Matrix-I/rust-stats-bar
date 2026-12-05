@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -129,4 +131,45 @@ fn a_missing_route_table_fails_to_open_with_not_found() {
         .err()
         .expect("no proc/net/route");
     assert_eq!(error.kind(), ErrorKind::NotFound);
+}
+
+#[test]
+fn interface_counters_reads_switches_and_rejects_bad_name_or_counter() {
+    let tree = support::Tree::new("iface-counters");
+    tree.write("sys/class/net/wlo1/statistics/rx_bytes", "12345\n");
+    tree.write("sys/class/net/wlo1/statistics/tx_bytes", "6789\n");
+    tree.write("sys/class/net/enp0s25/statistics/rx_bytes", "999\n");
+    tree.write("sys/class/net/enp0s25/statistics/tx_bytes", "111\n");
+
+    let mut counters = statsbar_readers::network::InterfaceCounters::new(&tree.root);
+    let sample = counters.read("wlo1").expect("reads wlo1");
+    assert_eq!(sample.interface, "wlo1");
+    assert_eq!((sample.rx_bytes, sample.tx_bytes), (12345, 6789));
+
+    let switched = counters.read("enp0s25").expect("switches to enp0s25");
+    assert_eq!(switched.interface, "enp0s25");
+    assert_eq!((switched.rx_bytes, switched.tx_bytes), (999, 111));
+
+    let err = counters.read("../etc").unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+
+    tree.write("sys/class/net/enp0s25/statistics/rx_bytes", "oops\n");
+    let err = counters.read("enp0s25").unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+}
+
+#[test]
+fn wireless_signal_reader_reads_dbm_and_handles_missing_file() {
+    let tree = support::Tree::new("wireless-signal");
+    tree.write(
+        "proc/net/wireless",
+        "Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE\n face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22\n  wlo1: 0000   62.  -48.  -256        0      0      0      0    105        0\n",
+    );
+    let mut reader = statsbar_readers::network::WirelessSignalReader::new(&tree.root);
+    assert_eq!(reader.read("wlo1").unwrap(), Some(-48));
+    assert_eq!(reader.read("enp0s25").unwrap(), None);
+
+    let empty = support::Tree::new("wireless-missing");
+    let mut reader = statsbar_readers::network::WirelessSignalReader::new(&empty.root);
+    assert_eq!(reader.read("wlo1").unwrap(), None);
 }

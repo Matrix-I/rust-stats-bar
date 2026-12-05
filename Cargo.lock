@@ -1042,6 +1042,7 @@ dependencies = [
 name = "statsbar-readers"
 version = "0.1.0"
 dependencies = [
+ "rustix",
  "statsbar-core",
 ]
 
