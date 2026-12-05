@@ -11,6 +11,7 @@ pub mod battery;
 pub mod cpu;
 pub mod cpu_details;
 pub mod fan;
+pub mod gpu;
 mod hwmon;
 pub mod memory;
 pub mod network;

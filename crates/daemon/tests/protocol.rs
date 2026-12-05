@@ -2,9 +2,10 @@
 //! take `serde_json`, not even for its tests.
 
 use statsbar_core::cpu::CpuLoad;
+use statsbar_core::gpu::EngineUsage;
 use statsbar_core::ipc::{
-    CpuPage, CpuProcess, ErrorReason, Event, Hello, MemoryPage, MemoryProcess, PROTOCOL_VERSION,
-    Page, ProcessInfo, Request,
+    CpuPage, CpuProcess, ErrorReason, Event, GpuPage, Hello, MemoryPage, MemoryProcess,
+    PROTOCOL_VERSION, Page, ProcessInfo, Request,
 };
 use statsbar_core::memory::{MemoryBuckets, Pressure};
 use statsbar_core::system::Thermal;
@@ -24,8 +25,8 @@ fn json<T: serde::Serialize>(value: &T) -> String {
 
 #[test]
 fn the_first_line_names_protocol_1() {
-    assert_eq!(PROTOCOL_VERSION, 2);
-    assert_eq!(json(&Hello::current()), r#"{"protocol":2}"#);
+    assert_eq!(PROTOCOL_VERSION, 3);
+    assert_eq!(json(&Hello::current()), r#"{"protocol":3}"#);
 }
 
 #[test]
@@ -131,7 +132,7 @@ fn errors_have_these_exact_reasons() {
 
 #[test]
 fn unknown_fields_are_ignored() {
-    let hello: Hello = serde_json::from_str(r#"{"protocol":2,"client":"x"}"#).expect("parses");
+    let hello: Hello = serde_json::from_str(r#"{"protocol":3,"client":"x"}"#).expect("parses");
     assert_eq!(hello, Hello::current());
     let request: Request =
         serde_json::from_str(r#"{"type":"refresh","later":true}"#).expect("parses");
@@ -158,7 +159,7 @@ fn an_absent_optional_field_reads_as_none() {
 fn an_unknown_request_or_page_does_not_parse() {
     for line in [
         r#"{"type":"kill","pid":1}"#,
-        r#"{"type":"subscribe","page":"gpu"}"#,
+        r#"{"type":"subscribe","page":"unknown"}"#,
     ] {
         assert!(serde_json::from_str::<Request>(line).is_err(), "{line}");
     }
@@ -235,4 +236,50 @@ fn battery_and_network_pages_round_trip_and_ignore_unknown_fields() {
     });
     let parsed: Event = serde_json::from_str(&serde_json::to_string(&network).unwrap()).unwrap();
     assert_eq!(parsed, network);
+}
+
+#[test]
+fn gpu_page_round_trips_and_ignores_unknown_fields() {
+    let subscribe_line = r#"{"type":"subscribe","page":"gpu"}"#;
+    let subscribe = Request::Subscribe { page: Page::Gpu };
+    assert_eq!(json(&subscribe), subscribe_line);
+    assert_eq!(
+        serde_json::from_str::<Request>(subscribe_line).expect("parses"),
+        subscribe
+    );
+
+    let gpu = Event::Gpu(GpuPage {
+        model: Some("WhiskeyLake-U GT2 [UHD Graphics 620]".to_owned()),
+        usage: Some(EngineUsage {
+            render_percent: 12.5,
+            video_percent: 45.0,
+            copy_percent: 0.0,
+        }),
+        frequency_mhz: Some(800),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+        memory_bytes: 67_108_864,
+    });
+    let mut value: serde_json::Value = serde_json::from_str(&json(&gpu)).expect("serialises");
+    assert_eq!(value["type"], "gpu");
+    value["extra_future_field"] = serde_json::json!(true);
+    let parsed: Event = serde_json::from_value(value).expect("parses");
+    assert_eq!(parsed, gpu);
+
+    let Event::Gpu(minimal) =
+        serde_json::from_str(r#"{"type":"gpu","memory_bytes":0}"#).expect("parses")
+    else {
+        panic!("not a gpu event");
+    };
+    assert_eq!(
+        (
+            minimal.model,
+            minimal.usage,
+            minimal.frequency_mhz,
+            minimal.min_frequency_mhz,
+            minimal.max_frequency_mhz,
+            minimal.memory_bytes,
+        ),
+        (None, None, None, None, None, 0)
+    );
 }

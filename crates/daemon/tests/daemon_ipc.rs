@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_lite::{StreamExt, future};
 use statsbar_core::ipc::{CpuPage, Event, MemoryPage};
@@ -25,6 +25,7 @@ const MAX_SKIPPED: usize = 16;
 const WATCH_CPU: &str = "{\"type\":\"subscribe\",\"page\":\"cpu\"}\n";
 const DBUSMENU: &str = "com.canonical.dbusmenu";
 const WATCH_MEMORY: &str = "{\"type\":\"subscribe\",\"page\":\"memory\"}\n";
+const WATCH_GPU: &str = "{\"type\":\"subscribe\",\"page\":\"gpu\"}\n";
 const REFRESH: &str = "{\"type\":\"refresh\"}\n";
 const UNWATCH: &str = "{\"type\":\"unsubscribe\"}\n";
 /// The daemon ignores a refresh sooner than this after the page's last reading.
@@ -329,8 +330,8 @@ impl Session {
             events: BufReader::new(stream.try_clone().expect("clone")),
             stream,
         };
-        assert_eq!(panel.line(), "{\"protocol\":2}\n");
-        panel.send("{\"protocol\":2}\n");
+        assert_eq!(panel.line(), "{\"protocol\":3}\n");
+        panel.send("{\"protocol\":3}\n");
         panel
     }
 }
@@ -398,10 +399,8 @@ impl Panel {
     }
 }
 
-const ALL_HIDDEN: &str =
-    "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n";
-const CPU_SHOWN: &str =
-    "[items]\ncpu = true\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n";
+const ALL_HIDDEN: &str = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n";
+const CPU_SHOWN: &str = "[items]\ncpu = true\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n";
 
 #[test]
 fn pages_of_hidden_items_are_served_and_switched() {
@@ -677,7 +676,7 @@ fn the_cpu_menu_keeps_its_ids_while_its_rows_fill_in() {
 
 #[test]
 fn network_page_is_served_over_socket_with_public_ip_disabled() {
-    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n\n[network]\npublic_ip = false\n";
+    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n\n[network]\npublic_ip = false\n";
     let session = Session::new("net-page", config);
     let (_daemon, _log, _hub) = session.start();
     let mut panel = session.panel();
@@ -688,4 +687,120 @@ fn network_page_is_served_over_socket_with_public_ip_disabled() {
     };
     assert!(!page.public_ip_enabled);
     assert_eq!(page.public_ip, None);
+}
+
+#[test]
+fn gpu_page_streams_when_watched_even_when_hidden() {
+    let session = Session::new("gpu", ALL_HIDDEN);
+    let (daemon, _log, _hub) = session.start();
+    let mut panel = session.panel();
+
+    panel.send("{\"type\":\"subscribe\",\"page\":\"gpu\"}\n");
+    let first = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected first Gpu event, got {other:?}"),
+    };
+    assert_eq!(first.usage, None, "first sample only sets fdinfo baseline");
+
+    let second = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected second Gpu event, got {other:?}"),
+    };
+    let usage = second.usage.expect("second GPU frame computes usage");
+    assert!((0.0..=100.0).contains(&usage.render_percent), "{usage:?}");
+    assert!((0.0..=100.0).contains(&usage.video_percent), "{usage:?}");
+    assert!((0.0..=100.0).contains(&usage.copy_percent), "{usage:?}");
+
+    let freq_path = fs::canonicalize("/sys/class/drm/card1/gt_act_freq_mhz")
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok());
+    if let Some(path) = freq_path.as_deref() {
+        assert!(holds(&daemon, path), "gt_act_freq_mhz held while watched");
+    }
+
+    panel.send(UNWATCH);
+    panel.send(WATCH_MEMORY);
+    let mut got_memory = false;
+    for _ in 0..MAX_SKIPPED {
+        match panel.event() {
+            Event::Memory(_) => {
+                got_memory = true;
+                break;
+            }
+            Event::Gpu(_) => {}
+            other => panic!("expected Memory or trailing Gpu event, got {other:?}"),
+        }
+    }
+    assert!(got_memory, "no Memory event after switching from GPU");
+    if let Some(path) = freq_path.as_deref() {
+        assert!(
+            !holds(&daemon, path),
+            "gt_act_freq_mhz closed after unwatch"
+        );
+    }
+
+    let tasks = fs::read_dir(format!("/proc/{}/task", daemon.0.id())).expect("running");
+    let mut threads: Vec<String> = tasks
+        .map(|task| fs::read_to_string(task.expect("listed").path().join("comm")).expect("comm"))
+        .map(|name| name.trim_end().to_owned())
+        .filter(|name| !name.starts_with("blocking-"))
+        .collect();
+    threads.sort();
+    assert_eq!(
+        threads,
+        ["async-io", "statsbar-worker", "statsbard", "statsbard"],
+        "the thread invariant"
+    );
+}
+
+#[test]
+fn a_refresh_updates_the_gpu_page_once_half_a_second_has_passed() {
+    let session = Session::new("gpu-refresh", ALL_HIDDEN);
+    let (_daemon, _log, _hub) = session.start();
+    let mut panel = session.panel();
+
+    panel.send(WATCH_GPU);
+    let first = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected first Gpu event, got {other:?}"),
+    };
+    assert_eq!(first.usage, None, "first sample only sets fdinfo baseline");
+
+    let second = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected second Gpu event, got {other:?}"),
+    };
+    assert!(second.usage.is_some(), "second GPU frame computes usage");
+
+    // Wait past MIN_REFRESH so the daemon accepts the refresh and publishes immediately.
+    std::thread::sleep(MIN_REFRESH);
+    let sent = Instant::now();
+    panel.send(REFRESH);
+    let refreshed = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected refreshed Gpu event, got {other:?}"),
+    };
+    assert!(
+        refreshed.usage.is_some(),
+        "refreshed GPU frame computes usage"
+    );
+    assert!(
+        sent.elapsed() < MIN_REFRESH,
+        "refresh did not publish promptly: {:?}",
+        sent.elapsed()
+    );
+
+    // A refresh sent right after is ignored, so the next frame waits for the regular cadence.
+    let after_refresh = Instant::now();
+    panel.send(REFRESH);
+    let next = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected regular Gpu event, got {other:?}"),
+    };
+    assert!(next.usage.is_some(), "regular GPU frame computes usage");
+    assert!(
+        after_refresh.elapsed() >= MIN_REFRESH,
+        "ignored refresh published too soon: {:?}",
+        after_refresh.elapsed()
+    );
 }

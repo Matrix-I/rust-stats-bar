@@ -1,12 +1,14 @@
 use statsbar_core::battery::{BatteryFigures, ChargeStatus, Estimate};
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::fan::FanSpeed;
+use statsbar_core::gpu::EngineUsage;
 use statsbar_core::memory::MemoryBuckets;
 use statsbar_core::throughput::Reading;
+use statsbard::app::GpuStatus;
 use statsbard::config::Items;
 use statsbard::summary::{
-    Entry, Overview, battery_rows, cpu_rows, fan_rows, hub_rows, memory_rows, network_rows,
-    network_title, percent, title,
+    Entry, Overview, battery_rows, cpu_rows, fan_rows, gpu_rows, hub_rows, memory_rows,
+    network_rows, network_title, percent, title,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -116,6 +118,7 @@ fn cpu_and_memory<'a>(cpu: Entry<&'a CpuLoad>, memory: Entry<&'a MemoryBuckets>)
         battery: Entry::Hidden,
         fan: Entry::Hidden,
         network: Entry::Hidden,
+        gpu: Entry::Hidden,
     }
 }
 
@@ -137,7 +140,14 @@ fn hub_rows_cover_shown_metrics_only() {
 fn a_shown_metric_without_a_value_yet_reads_a_dash() {
     assert_eq!(
         hub_rows(&Overview::waiting(&Items::default())),
-        ["CPU —", "Memory —", "Battery —", "Fan —", "Network —"]
+        [
+            "CPU —",
+            "Memory —",
+            "Battery —",
+            "Fan —",
+            "Network —",
+            "GPU —"
+        ]
     );
     let only_fan = Items {
         cpu: false,
@@ -145,6 +155,7 @@ fn a_shown_metric_without_a_value_yet_reads_a_dash() {
         battery: false,
         fan: true,
         network: false,
+        gpu: false,
     };
     assert_eq!(hub_rows(&Overview::waiting(&only_fan)), ["Fan —"]);
 }
@@ -158,6 +169,7 @@ fn hub_rows_for_battery_fan_and_network_follow_cpu_and_memory() {
         battery: Entry::Value(&battery),
         fan: Entry::Value(&fan),
         network: Entry::Value(&reading),
+        gpu: Entry::Hidden,
     };
     assert_eq!(
         hub_rows(&overview),
@@ -268,4 +280,64 @@ fn the_network_title_carries_both_rates() {
 fn titles_carry_the_value_when_there_is_one() {
     assert_eq!(title("CPU", Some(7)), "CPU 7 %");
     assert_eq!(title("Memory", None), "Memory");
+}
+
+#[test]
+fn gpu_hub_row_shows_max_engine_percent_or_dash() {
+    let usage = EngineUsage {
+        render_percent: 10.0,
+        video_percent: 45.2,
+        copy_percent: 0.0,
+    };
+    let overview = Overview {
+        cpu: Entry::Hidden,
+        memory: Entry::Hidden,
+        battery: Entry::Hidden,
+        fan: Entry::Hidden,
+        network: Entry::Hidden,
+        gpu: Entry::Value(&usage),
+    };
+    assert_eq!(hub_rows(&overview), ["GPU 45 %"]);
+
+    let waiting = Overview {
+        gpu: Entry::Waiting,
+        ..overview
+    };
+    assert_eq!(hub_rows(&waiting), ["GPU —"]);
+}
+
+#[test]
+fn gpu_rows_show_usage_frequency_and_memory_or_omit_missing_fields() {
+    let full = GpuStatus {
+        model: Some("UHD Graphics 620".to_owned()),
+        usage: Some(EngineUsage {
+            render_percent: 10.0,
+            video_percent: 45.0,
+            copy_percent: 0.0,
+        }),
+        frequency_mhz: Some(800),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+        memory_bytes: 64 * 1024 * 1024,
+    };
+    assert_eq!(
+        gpu_rows(&full),
+        [
+            "Render 10 %",
+            "Video 45 %",
+            "Copy 0 %",
+            "Frequency 800 MHz",
+            "Memory 67.1 MB",
+        ]
+    );
+
+    let baseline_only = GpuStatus {
+        model: None,
+        usage: None,
+        frequency_mhz: None,
+        min_frequency_mhz: None,
+        max_frequency_mhz: None,
+        memory_bytes: 0,
+    };
+    assert_eq!(gpu_rows(&baseline_only), ["Memory 0 bytes"]);
 }

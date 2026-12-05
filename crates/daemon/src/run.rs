@@ -12,13 +12,14 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender, WeakSender};
 use futures_lite::{StreamExt, future};
 use ksni::{Handle, TrayMethods};
-use statsbar_core::ipc::{Event, Page};
+use statsbar_core::ipc::{Event, GpuPage, Page};
 use statsbar_core::network::NetworkInfo;
 use statsbar_core::schedule::ReaderId;
 use statsbar_core::throughput::Reading;
 use statsbar_readers::battery::BatteryReader;
 use statsbar_readers::cpu::CpuReader;
 use statsbar_readers::fan::FanReader;
+use statsbar_readers::gpu::GpuReader;
 use statsbar_readers::memory::MemoryReader;
 use statsbar_readers::network::{InterfaceCounters, NetworkReader};
 
@@ -178,6 +179,7 @@ struct Readers {
     fan: Option<FanReader>,
     network: Option<NetworkReader>,
     iface_counters: Option<InterfaceCounters>,
+    gpu: Option<GpuReader>,
 }
 
 impl Readers {
@@ -191,6 +193,7 @@ impl Readers {
                 self.network = None;
                 self.iface_counters = None;
             }
+            ReaderId::Gpu => self.gpu = None,
         }
     }
 }
@@ -217,12 +220,12 @@ struct Daemon {
     launcher: Launcher,
     hub_shown: Option<(Vec<String>, Items, bool)>,
     /// Indexed by `app::slot`.
-    items: [Option<Handle<MetricItem>>; 5],
+    items: [Option<Handle<MetricItem>>; 6],
     readers: Readers,
     server: Server,
     pages: Pages,
     /// Each page as last published, indexed by `page_slot`, for a watcher that joins later.
-    published: [Option<Event>; 4],
+    published: [Option<Event>; 5],
     worker: Worker,
     nm_active: bool,
     nm_info: Option<NetworkInfo>,
@@ -236,6 +239,7 @@ fn page_slot(page: Page) -> usize {
         Page::Memory => 1,
         Page::Battery => 2,
         Page::Network => 3,
+        Page::Gpu => 4,
     }
 }
 
@@ -258,7 +262,7 @@ impl Daemon {
             commands: weak_commands,
             launcher,
             hub_shown: None,
-            items: Default::default(),
+            items: [None, None, None, None, None, None],
             readers: Readers::default(),
             server,
             pages,
@@ -563,6 +567,15 @@ impl Daemon {
                         .map(|status| network_look(&download, &status.reading))
                 })
             }
+            ReaderId::Gpu => read_with(
+                &mut readers.gpu,
+                || GpuReader::open(root),
+                |reader| reader.read(now),
+            )
+            .map(|sample| {
+                app.record_gpu(now, sample)
+                    .map(|value| percent_look(id, value))
+            }),
         };
         match result {
             Ok(redraw) => {
@@ -616,6 +629,11 @@ impl Daemon {
                 }
                 if taken {
                     self.pages.refresh(page);
+                    if page == Page::Gpu {
+                        if let Some(gpu) = &mut self.readers.gpu {
+                            gpu.force_rescan();
+                        }
+                    }
                 }
             }
             Change::Unwatched => {}
@@ -665,6 +683,22 @@ impl Daemon {
                     self.worker.request_public_ip(work.generation);
                 }
                 (Event::Network(snapshot), problems)
+            }
+            Page::Gpu => {
+                let Some(status) = self.app.gpu() else {
+                    return;
+                };
+                (
+                    Event::Gpu(GpuPage {
+                        model: status.model.clone(),
+                        usage: status.usage,
+                        frequency_mhz: status.frequency_mhz,
+                        min_frequency_mhz: status.min_frequency_mhz,
+                        max_frequency_mhz: status.max_frequency_mhz,
+                        memory_bytes: status.memory_bytes,
+                    }),
+                    Vec::new(),
+                )
             }
         };
         for (what, error) in problems {

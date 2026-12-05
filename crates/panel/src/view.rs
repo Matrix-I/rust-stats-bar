@@ -9,7 +9,8 @@ use statsbar_core::format::{
     HealthBand, flag_emoji, fmt_bytes, fmt_gb, fmt_minutes, fmt_process_memory, fmt_rate,
     fmt_uptime, health_band, rounded_int,
 };
-use statsbar_core::ipc::{BatteryPage, CpuPage, MemoryPage, NetworkPage, ProcessInfo};
+use statsbar_core::history::UsageHistory;
+use statsbar_core::ipc::{BatteryPage, CpuPage, GpuPage, MemoryPage, NetworkPage, ProcessInfo};
 use statsbar_core::memory::Pressure;
 use statsbar_core::network::{ConnectionKind, WifiBand};
 use statsbar_core::system::Thermal;
@@ -18,6 +19,8 @@ use statsbar_core::system::Thermal;
 pub const MISSING: &str = "—";
 /// Bounded sample count for the network throughput sparkline.
 pub const THROUGHPUT_HISTORY_CAPACITY: usize = 60;
+/// Bounded sample count for the GPU render utilisation history.
+pub const GPU_HISTORY_CAPACITY: usize = 60;
 /// Minimum vertical scale for the throughput sparkline (1.0 KB/s) so flat-zero doesn't collapse.
 const MIN_SPARKLINE_SCALE_BPS: f64 = 1000.0;
 /// Battery discharging charge warning/critical thresholds.
@@ -33,6 +36,8 @@ const HOT_FROM_CELSIUS: f64 = 90.0;
 /// Memory usage colours (upstream).
 const BUSY_FROM_PERCENT: f64 = 70.0;
 const FULL_FROM_PERCENT: f64 = 85.0;
+/// GPU engine utilisation threshold above which the ring turns to bad tone.
+const GPU_HOT_FROM_PERCENT: f64 = 90.0;
 
 /// A colour, named by meaning; the window maps it to a libadwaita style class.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -743,5 +748,106 @@ pub fn network_view(page: &NetworkPage) -> NetworkView {
         connection,
         latency,
         public_ip,
+    }
+}
+
+/// Bounded ring buffer of GPU render utilisation samples for the history chart.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuHistory {
+    usage: UsageHistory,
+}
+
+impl Default for GpuHistory {
+    fn default() -> GpuHistory {
+        GpuHistory::new()
+    }
+}
+
+impl GpuHistory {
+    pub fn new() -> GpuHistory {
+        GpuHistory {
+            usage: UsageHistory::new(GPU_HISTORY_CAPACITY),
+        }
+    }
+
+    pub fn push(&mut self, render_percent: f64) {
+        self.usage.push(render_percent.clamp(0.0, 100.0));
+    }
+
+    pub fn clear(&mut self) {
+        self.usage = UsageHistory::new(GPU_HISTORY_CAPACITY);
+    }
+
+    pub fn usage(&self) -> &UsageHistory {
+        &self.usage
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuView {
+    pub subtitle: Option<String>,
+    pub scope_note: &'static str,
+    pub rings: [Ring; 3],
+    pub details: Vec<Row>,
+}
+
+fn gpu_ring(value: Option<f64>, caption: &'static str) -> Ring {
+    let Some(pct) = value else {
+        return Ring {
+            segments: Vec::new(),
+            center: MISSING.to_owned(),
+            center_tone: Some(Tone::Dim),
+            caption,
+        };
+    };
+    let finite = if pct.is_finite() {
+        pct.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    let tone = if finite >= GPU_HOT_FROM_PERCENT {
+        Tone::Bad
+    } else if finite >= BUSY_FROM_PERCENT {
+        Tone::Warning
+    } else {
+        Tone::User
+    };
+    Ring {
+        segments: vec![Segment {
+            fraction: fraction(pct),
+            tone,
+        }],
+        center: format!("{}%", rounded_int(finite).clamp(0, 100)),
+        center_tone: (tone != Tone::User).then_some(tone),
+        caption,
+    }
+}
+
+pub fn gpu_view(page: &GpuPage) -> GpuView {
+    let rings = [
+        gpu_ring(page.usage.map(|u| u.render_percent), "Render"),
+        gpu_ring(page.usage.map(|u| u.video_percent), "Video"),
+        gpu_ring(page.usage.map(|u| u.copy_percent), "Copy"),
+    ];
+    let details = vec![
+        row(
+            "Frequency",
+            page.frequency_mhz
+                .map_or_else(|| MISSING.to_owned(), |m| format!("{m} MHz")),
+        ),
+        row(
+            "Range",
+            match (page.min_frequency_mhz, page.max_frequency_mhz) {
+                (Some(min), Some(max)) => format!("{min} – {max} MHz"),
+                _ => MISSING.to_owned(),
+            },
+        ),
+        row("Mapped memory", fmt_bytes(page.memory_bytes)),
+    ];
+    GpuView {
+        subtitle: page.model.clone(),
+        scope_note: "Your processes only",
+        rings,
+        details,
     }
 }

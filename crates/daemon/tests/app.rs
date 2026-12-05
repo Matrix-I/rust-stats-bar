@@ -2,7 +2,7 @@ use statsbar_core::battery::{BatteryInfo, ChargeStatus};
 use statsbar_core::cpu::CoreTicks;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::memory::MemInfo;
-use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Memory, Network};
+use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Gpu, Memory, Network};
 use statsbar_core::throughput::Sample;
 use statsbard::app::{App, BatteryLabel, READERS};
 use statsbard::config::{Config, Items};
@@ -92,6 +92,7 @@ fn a_hidden_item_is_never_read() {
                 battery: false,
                 fan: false,
                 network: false,
+                gpu: false,
             },
             ..Config::default()
         },
@@ -198,7 +199,7 @@ fn power_saver_moves_the_next_wake_to_five_seconds() {
 fn every_item_is_due_at_start_in_hub_order() {
     let app = App::new(Config::default(), false);
     assert_eq!(app.due(0), READERS.to_vec());
-    assert_eq!(READERS, [Cpu, Memory, Battery, Fan, Network]);
+    assert_eq!(READERS, [Cpu, Memory, Battery, Fan, Network, Gpu]);
 }
 
 #[test]
@@ -377,7 +378,8 @@ fn the_overview_has_a_dash_for_shown_items_without_a_value() {
             "CPU —",
             "Memory —",
             "Battery 76 % · Discharging",
-            "Network —"
+            "Network —",
+            "GPU —",
         ]
     );
 }
@@ -388,4 +390,68 @@ fn rows_are_empty_before_the_first_value() {
     for id in READERS {
         assert!(app.rows(id).is_empty(), "{id:?}");
     }
+}
+
+#[test]
+fn gpu_first_sample_sets_baseline_and_second_updates_label_with_max_engine() {
+    let mut app = App::new(Config::default(), false);
+    let first = statsbar_readers::gpu::GpuSample {
+        model: Some("UHD Graphics 620".to_owned()),
+        clients: vec![statsbar_core::gpu::FdInfoClient {
+            client_id: 1,
+            render_ns: 1_000_000_000,
+            video_ns: 0,
+            copy_ns: 0,
+            memory_bytes: 64 * 1024 * 1024,
+        }],
+        frequency_mhz: Some(600),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+    };
+    assert_eq!(app.record_gpu(1_000_000_000, first), None);
+    assert!(app.gpu().expect("status").usage.is_none());
+
+    let second = statsbar_readers::gpu::GpuSample {
+        model: Some("UHD Graphics 620".to_owned()),
+        clients: vec![statsbar_core::gpu::FdInfoClient {
+            client_id: 1,
+            render_ns: 1_100_000_000,
+            video_ns: 450_000_000,
+            copy_ns: 0,
+            memory_bytes: 64 * 1024 * 1024,
+        }],
+        frequency_mhz: Some(800),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+    };
+    // max(render=10%, video=45%, copy=0%) == 45%
+    assert_eq!(app.record_gpu(2_000_000_000, second), Some(45));
+    assert_eq!(app.rows(ReaderId::Gpu)[0], "Render 10 %");
+    assert_eq!(app.rows(ReaderId::Gpu)[1], "Video 45 %");
+    assert_eq!(app.rows(ReaderId::Gpu)[2], "Copy 0 %");
+    assert_eq!(app.rows(ReaderId::Gpu)[3], "Frequency 800 MHz");
+    assert_eq!(app.rows(ReaderId::Gpu)[4], "Memory 67.1 MB");
+
+    // Unchanged max engine percent redraws nothing; zero elapsed time keeps baseline.
+    let same_max = statsbar_readers::gpu::GpuSample {
+        model: Some("UHD Graphics 620".to_owned()),
+        clients: vec![statsbar_core::gpu::FdInfoClient {
+            client_id: 1,
+            render_ns: 1_550_000_000,
+            video_ns: 450_000_000,
+            copy_ns: 0,
+            memory_bytes: 64 * 1024 * 1024,
+        }],
+        frequency_mhz: Some(800),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+    };
+    assert_eq!(app.record_gpu(3_000_000_000, same_max.clone()), None);
+    assert_eq!(app.record_gpu(3_000_000_000, same_max), None);
+    assert!(app.gpu().expect("status").usage.is_none());
+
+    // Toggling GPU off clears cached status and baseline.
+    assert!(!app.toggle(ReaderId::Gpu));
+    assert!(app.gpu().is_none());
+    assert!(!app.due(100 * SECOND).contains(&Gpu));
 }

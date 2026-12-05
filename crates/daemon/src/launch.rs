@@ -82,5 +82,6 @@ fn page_arg(page: Page) -> &'static str {
         Page::Memory => "memory",
         Page::Battery => "battery",
         Page::Network => "network",
+        Page::Gpu => "gpu",
     }
 }

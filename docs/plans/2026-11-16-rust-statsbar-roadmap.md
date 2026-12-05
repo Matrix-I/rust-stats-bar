@@ -351,7 +351,7 @@ task. "Evidence" is what its end-to-end check must show.
   (`5274 kB` after TLS fetch). Online USB-C PD and live disconnect were not toggled on host and are
   covered by unit/NM tests.
 
-### Plan 05b — Battery & Network panel pages and click extension *(written: `docs/plans/2026-12-05-rust-statsbar-05b-battery-network-panel.md`)*
+### Plan 05b — Battery & Network panel pages and click extension *(done, #13: `docs/plans/2026-12-05-rust-statsbar-05b-battery-network-panel.md`)*
 - **Scope:** GTK4/libadwaita Battery and Network pages (with a 60-sample Cairo upload/download
   sparkline) in `statsbar-panel` speaking IPC v2; `"Open details…"` menu items with reserved rows
   and single-click GNOME Shell extension support for Battery, Fan (opening Battery), and Network.
@@ -364,14 +364,28 @@ task. "Evidence" is what its end-to-end check must show.
   click logic verified by `gjs` unit tests (`clicks: all 22 passed`, `hooks: all 13 passed`,
   `install-extension: all passed`); live Wayland re-login click check was not run.
 
-### Plan 06 — GPU *(next)*
-- **Scope:** fdinfo reader with the pid cache; three rings and a 60-sample history chart.
-- **Core additions:** `gpu::parse_fdinfo`, `gpu::EngineUsage::between`.
+### Plan 06 — GPU *(written: `docs/plans/2026-12-05-rust-statsbar-06-gpu.md`)*
+- **Scope:** Intel `i915` DRM sysfs frequency + PCI model reader, `/proc/<pid>/fdinfo` reader with
+  30 s PID cache, `statsbar-gpu` tray item + Hub toggle, IPC protocol v3 (`Event::Gpu`), GTK4 GPU
+  page (three rings + 60-sample Cairo render history chart + `"Your processes only"`), and
+  single-click GNOME Shell extension support for `statsbar-gpu`.
+- **Core additions:** `gpu::parse_fdinfo`, `gpu::EngineUsage::between`, `gpu::parse_pci_id_hex`,
+  `gpu::format_pci_fallback`.
 - **Tests:** two fds sharing one `drm-client-id` counted once; a client that exits between samples; an
-  engine counter that goes backwards.
-- **Evidence:** the render ring rises while `glmark2` or a video plays and returns to idle after.
+  engine counter that goes backwards; 30 s PID cache and `force_rescan`; IPC v3 handshake and v2
+  `version_mismatch`; panel GPU view/chart formatting; `gjs` click tests for `statsbar-gpu`.
+- **Evidence:** [the end-to-end run](../spikes/2026-12-05-06-gpu-e2e.md). Handshake v3 accepted and
+  v2 rejected with `version_mismatch`; `statsbar-gpu` D-Bus menu exposed 7 items (`Open details…`,
+  separator, `Frequency`, `Memory`, 3 reserved rows). `Event::Gpu` reported
+  `WhiskeyLake-U GT2 [UHD Graphics 620]`, `300 – 1100 MHz`, idle render `2.85–3.16%` at `300 MHz`
+  (matching `gt_act_freq_mhz`), rising to `93.26–98.47%` at `1100 MHz` under GStreamer GL Mandelbrot
+  load and returning to `1.56–2.09%` after. With `[items] gpu = false`, `gt_act_freq_mhz` opened only
+  while watched and closed on unwatch; 5 threads per invariant at `Pss 3753–3986 kB`. Cairo panel
+  launched and reused a single window (`Pss 24572 kB`, empty stderr). Interactive visual inspection
+  at `WIDTH = 360`, live `video`/`copy` load (no Intel VA-API driver installed), and live Wayland
+  re-login click were not run.
 
-### Plan 07 — Bluetooth and displays
+### Plan 07 — Bluetooth and displays *(next)*
 - **Scope:** BlueZ object manager with signals; Mutter display state; EDID diagonal.
 - **Tests:** BlueZ property maps (connected with battery, connected without, adapter off); EDID blobs
   → name and diagonal.
