@@ -15,7 +15,13 @@ fn only(shown: &[ReaderId]) -> App {
     for id in READERS {
         items.set_shown(id, shown.contains(&id));
     }
-    App::new(Config { items }, false)
+    App::new(
+        Config {
+            items,
+            ..Config::default()
+        },
+        false,
+    )
 }
 
 fn ticks(user: u64, idle: u64) -> Vec<CoreTicks> {

@@ -11,6 +11,8 @@ pub mod launch;
 pub mod pages;
 pub mod paths;
 pub mod power;
+pub mod public_ip;
 pub mod run;
 pub mod summary;
 pub mod tray;
+pub mod worker;
