@@ -1,5 +1,7 @@
 //! The laptop battery: `power_supply/BAT0/uevent` text in, the figures of its menu out.
 
+use serde::{Deserialize, Serialize};
+
 const MICRO: f64 = 1_000_000.0;
 const MICRO_PER_MILLI: u64 = 1000;
 const MINUTES_PER_HOUR: u128 = 60;
@@ -8,7 +10,8 @@ const MINUTES_PER_HOUR: u128 = 60;
 /// right after unplugging, this laptop reads 1 mA, which would promise 184 days.
 pub const MAX_ESTIMATE_MINUTES: u64 = 24 * 60;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ChargeStatus {
     Charging,
     Discharging,
@@ -102,14 +105,15 @@ pub fn parse_uevent(text: &str) -> Option<BatteryInfo> {
     })
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Estimate {
     ToEmpty { minutes: u64 },
     ToFull { minutes: u64 },
 }
 
 /// What the battery's menu and label show. A `None` field has no row.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct BatteryFigures {
     pub percent: u8,
     pub status: ChargeStatus,
@@ -186,4 +190,91 @@ fn minutes_for(charge_uah: u64, current_ua: u64) -> Option<u64> {
 
 fn milliamp_hours(micro_amp_hours: u64) -> u64 {
     micro_amp_hours.saturating_add(MICRO_PER_MILLI / 2) / MICRO_PER_MILLI
+}
+
+/// Static hardware metadata from `BAT0/uevent`. Empty/whitespace-only values become `None`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatteryIdentity {
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub serial: Option<String>,
+    pub technology: Option<String>,
+}
+
+pub fn parse_uevent_identity(text: &str) -> BatteryIdentity {
+    let mut identity = BatteryIdentity::default();
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match key {
+            "POWER_SUPPLY_MANUFACTURER" => identity.manufacturer = Some(trimmed.to_owned()),
+            "POWER_SUPPLY_MODEL_NAME" => identity.model = Some(trimmed.to_owned()),
+            "POWER_SUPPLY_SERIAL_NUMBER" => identity.serial = Some(trimmed.to_owned()),
+            "POWER_SUPPLY_TECHNOLOGY" => identity.technology = Some(trimmed.to_owned()),
+            _ => {}
+        }
+    }
+    identity
+}
+
+/// Negotiated USB-C Power Delivery adapter details from `ucsi-source-psy-*/uevent`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AdapterInfo {
+    pub online: bool,
+    pub max_watts: Option<f64>,
+    pub voltage_volts: Option<f64>,
+    pub current_amps: Option<f64>,
+    /// The active bracketed token from `POWER_SUPPLY_USB_TYPE` (e.g., `PD` from `C [PD] PD_PPS`).
+    pub usb_type: Option<String>,
+}
+
+/// Parses a UCSI power-supply `uevent`. Requires `POWER_SUPPLY_ONLINE` (`0` or `1`); returns
+/// `None` if it is missing or any numeric field read is malformed.
+pub fn parse_ucsi_uevent(text: &str) -> Option<AdapterInfo> {
+    let mut online = None;
+    let mut voltage_max_uv: Option<u64> = None;
+    let mut current_max_ua: Option<u64> = None;
+    let mut usb_type = None;
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key {
+            "POWER_SUPPLY_ONLINE" => {
+                online = Some(match value.trim() {
+                    "0" => false,
+                    "1" => true,
+                    _ => return None,
+                });
+            }
+            "POWER_SUPPLY_VOLTAGE_MAX" => voltage_max_uv = Some(value.trim().parse().ok()?),
+            "POWER_SUPPLY_CURRENT_MAX" => current_max_ua = Some(value.trim().parse().ok()?),
+            "POWER_SUPPLY_USB_TYPE" => usb_type = parse_active_usb_type(value),
+            _ => {}
+        }
+    }
+    let online = online?;
+    let voltage_volts = voltage_max_uv.filter(|&v| v > 0).map(|v| v as f64 / MICRO);
+    let current_amps = current_max_ua.filter(|&c| c > 0).map(|c| c as f64 / MICRO);
+    let max_watts = voltage_volts.zip(current_amps).map(|(v, a)| v * a);
+    Some(AdapterInfo {
+        online,
+        max_watts,
+        voltage_volts,
+        current_amps,
+        usb_type,
+    })
+}
+
+fn parse_active_usb_type(value: &str) -> Option<String> {
+    let start = value.find('[')? + 1;
+    let rest = &value[start..];
+    let end = rest.find(']')?;
+    let active = rest[..end].trim();
+    (!active.is_empty()).then(|| active.to_owned())
 }

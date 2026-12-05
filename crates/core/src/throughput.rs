@@ -1,5 +1,7 @@
 //! Network throughput: interface byte counters in, rates and session totals out.
 
+use serde::{Deserialize, Serialize};
+
 /// One reading of an interface's cumulative counters.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sample {
@@ -8,7 +10,7 @@ pub struct Sample {
     pub tx_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct Reading {
     /// Bytes since the session baseline.
     pub download_total: u64,

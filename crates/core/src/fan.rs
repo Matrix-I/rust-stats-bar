@@ -1,7 +1,9 @@
 //! The fan: hwmon RPM readings in, how far along its range it runs out.
 
+use serde::{Deserialize, Serialize};
+
 /// One reading of a fan and the limits its driver reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FanSpeed {
     pub rpm: u64,
     pub min_rpm: u64,

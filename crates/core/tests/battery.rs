@@ -1,6 +1,7 @@
 use statsbar_core::battery::ChargeStatus::{Charging, Discharging, Full, NotCharging, Unknown};
 use statsbar_core::battery::{
-    BatteryFigures, BatteryInfo, ChargeStatus, Estimate, MAX_ESTIMATE_MINUTES, parse_uevent,
+    AdapterInfo, BatteryFigures, BatteryIdentity, BatteryInfo, ChargeStatus, Estimate,
+    MAX_ESTIMATE_MINUTES, parse_ucsi_uevent, parse_uevent, parse_uevent_identity,
 };
 
 /// `/sys/class/power_supply/BAT0/uevent` on this laptop on 2026-11-19, serial number replaced.
@@ -219,5 +220,72 @@ fn milliamp_hours_round_to_the_nearest() {
     assert_eq!(
         (figures.full_mah, figures.design_mah),
         (Some(5804), Some(8948))
+    );
+}
+
+#[test]
+fn uevent_identity_parses_strings_and_drops_blanks() {
+    let text = "\
+POWER_SUPPLY_NAME=BAT0
+POWER_SUPPLY_TECHNOLOGY=Li-poly
+POWER_SUPPLY_MODEL_NAME=DELL C5GV285
+POWER_SUPPLY_MANUFACTURER=SMP
+POWER_SUPPLY_SERIAL_NUMBER=1305
+";
+    assert_eq!(
+        parse_uevent_identity(text),
+        BatteryIdentity {
+            manufacturer: Some("SMP".to_owned()),
+            model: Some("DELL C5GV285".to_owned()),
+            serial: Some("1305".to_owned()),
+            technology: Some("Li-poly".to_owned()),
+        }
+    );
+
+    let blank = "POWER_SUPPLY_MODEL_NAME=   \nPOWER_SUPPLY_SERIAL_NUMBER=\n";
+    assert_eq!(parse_uevent_identity(blank), BatteryIdentity::default());
+}
+
+#[test]
+fn ucsi_uevent_parses_pd_adapter_and_handles_offline_and_malformed() {
+    let text = "\
+POWER_SUPPLY_NAME=ucsi-source-psy-USBC000:001
+POWER_SUPPLY_ONLINE=1
+POWER_SUPPLY_VOLTAGE_MAX=20000000
+POWER_SUPPLY_CURRENT_MAX=3000000
+POWER_SUPPLY_USB_TYPE=C [PD] PD_PPS
+";
+    let info = parse_ucsi_uevent(text).expect("valid UCSI uevent");
+    assert_eq!(
+        info,
+        AdapterInfo {
+            online: true,
+            max_watts: Some(60.0),
+            voltage_volts: Some(20.0),
+            current_amps: Some(3.0),
+            usb_type: Some("PD".to_owned()),
+        }
+    );
+
+    let offline = "POWER_SUPPLY_ONLINE=0\nPOWER_SUPPLY_USB_TYPE=[C] PD\n";
+    assert_eq!(
+        parse_ucsi_uevent(offline),
+        Some(AdapterInfo {
+            online: false,
+            max_watts: None,
+            voltage_volts: None,
+            current_amps: None,
+            usb_type: Some("C".to_owned()),
+        })
+    );
+
+    assert_eq!(parse_ucsi_uevent("POWER_SUPPLY_ONLINE=2\n"), None);
+    assert_eq!(
+        parse_ucsi_uevent("POWER_SUPPLY_VOLTAGE_MAX=20000000\n"),
+        None
+    );
+    assert_eq!(
+        parse_ucsi_uevent("POWER_SUPPLY_ONLINE=1\nPOWER_SUPPLY_VOLTAGE_MAX=abc\n"),
+        None
     );
 }
