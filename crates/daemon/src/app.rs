@@ -4,22 +4,25 @@
 use statsbar_core::battery::{BatteryFigures, BatteryInfo, ChargeStatus};
 use statsbar_core::cpu::{CoreTicks, CpuLoad};
 use statsbar_core::fan::{self, FanSpeed};
+use statsbar_core::gpu::{EngineUsage, FdInfoClient, total_memory_bytes};
 use statsbar_core::ipc::Page;
 use statsbar_core::label;
 use statsbar_core::memory::{MemInfo, MemoryBuckets};
 use statsbar_core::schedule::{self, ReaderId, ReaderState};
 use statsbar_core::throughput::{Reading, Sample, ThroughputTracker};
+use statsbar_readers::gpu::GpuSample;
 
 use crate::config::Config;
 use crate::summary::{self, Entry, Overview, percent};
 
 /// Every metric, in the order of the hub's rows and switches and of the items' first spawn.
-pub const READERS: [ReaderId; 5] = [
+pub const READERS: [ReaderId; 6] = [
     ReaderId::Cpu,
     ReaderId::Memory,
     ReaderId::Battery,
     ReaderId::Fan,
     ReaderId::Network,
+    ReaderId::Gpu,
 ];
 
 /// Every page the panel can open.
@@ -46,6 +49,8 @@ pub fn pages_for_reader(id: ReaderId) -> &'static [Page] {
         ReaderId::Memory => &[Page::Memory],
         ReaderId::Battery | ReaderId::Fan => &[Page::Battery],
         ReaderId::Network => &[Page::Network],
+        // Task 4 adds `Page::Gpu` and switches this.
+        ReaderId::Gpu => &[],
     }
 }
 
@@ -56,6 +61,8 @@ pub fn menu_page_of(id: ReaderId) -> Option<Page> {
         ReaderId::Memory => Some(Page::Memory),
         ReaderId::Battery | ReaderId::Fan => Some(Page::Battery),
         ReaderId::Network => Some(Page::Network),
+        // Task 4 adds `Page::Gpu` and switches this.
+        ReaderId::Gpu => None,
     }
 }
 
@@ -85,13 +92,24 @@ pub struct NetworkStatus {
     pub reading: Reading,
 }
 
+/// The GPU figures of the last sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GpuStatus {
+    pub model: Option<String>,
+    pub usage: Option<EngineUsage>,
+    pub frequency_mhz: Option<u32>,
+    pub min_frequency_mhz: Option<u32>,
+    pub max_frequency_mhz: Option<u32>,
+    pub memory_bytes: u64,
+}
+
 pub struct App {
     pub config: Config,
     pub launch_at_login: bool,
     pub power_saver: bool,
     /// Indexed by `slot`.
-    readers: [ReaderState; 5],
-    failing: [bool; 5],
+    readers: [ReaderState; 6],
+    failing: [bool; 6],
     cpu_previous: Option<Vec<CoreTicks>>,
     cpu: Option<CpuLoad>,
     cpu_label: Option<u8>,
@@ -105,6 +123,9 @@ pub struct App {
     network: Option<NetworkStatus>,
     /// The label's download text and the item's title, as last drawn.
     network_label: Option<(String, String)>,
+    gpu_previous: Option<(u64, Vec<FdInfoClient>)>,
+    gpu: Option<GpuStatus>,
+    gpu_label: Option<u8>,
 }
 
 /// Where `id` sits in `READERS`, and in every per-reader array.
@@ -115,6 +136,7 @@ pub fn slot(id: ReaderId) -> usize {
         ReaderId::Battery => 2,
         ReaderId::Fan => 3,
         ReaderId::Network => 4,
+        ReaderId::Gpu => 5,
     }
 }
 
@@ -144,7 +166,7 @@ impl App {
             config,
             launch_at_login,
             power_saver: false,
-            failing: [false; 5],
+            failing: [false; 6],
             cpu_previous: None,
             cpu: None,
             cpu_label: None,
@@ -157,6 +179,9 @@ impl App {
             throughput: ThroughputTracker::default(),
             network: None,
             network_label: None,
+            gpu_previous: None,
+            gpu: None,
+            gpu_label: None,
         }
     }
 
@@ -244,6 +269,10 @@ impl App {
                 self.throughput = ThroughputTracker::default();
                 self.network = None;
             }
+            ReaderId::Gpu => {
+                self.gpu_previous = None;
+                self.gpu = None;
+            }
         }
     }
 
@@ -254,6 +283,7 @@ impl App {
             ReaderId::Battery => self.battery_label = None,
             ReaderId::Fan => self.fan_label = None,
             ReaderId::Network => self.network_label = None,
+            ReaderId::Gpu => self.gpu_label = None,
         }
     }
 
@@ -328,6 +358,34 @@ impl App {
         .map(|(download, _)| download)
     }
 
+    /// Takes a GPU sample. Returns the peak engine percentage when it changed. The first sample
+    /// sets the fdinfo baseline and keeps `usage` as `None`.
+    pub fn record_gpu(&mut self, now_nanos: u64, sample: GpuSample) -> Option<u8> {
+        self.mark_read(ReaderId::Gpu, now_nanos);
+        let usage = self
+            .gpu_previous
+            .as_ref()
+            .and_then(|(prev_ns, prev_clients)| {
+                EngineUsage::between(
+                    prev_clients,
+                    &sample.clients,
+                    now_nanos.saturating_sub(*prev_ns),
+                )
+            });
+        let memory_bytes = total_memory_bytes(&sample.clients);
+        self.gpu_previous = Some((now_nanos, sample.clients));
+        self.gpu = Some(GpuStatus {
+            model: sample.model,
+            usage,
+            frequency_mhz: sample.frequency_mhz,
+            min_frequency_mhz: sample.min_frequency_mhz,
+            max_frequency_mhz: sample.max_frequency_mhz,
+            memory_bytes,
+        });
+        let value = percent(usage?.max_percent());
+        changed(&mut self.gpu_label, value)
+    }
+
     /// A failed read still counts as a read, so a broken file is retried each interval, not in a
     /// busy loop. Returns true for the first failure in a row, which is the one worth logging.
     pub fn record_error(&mut self, id: ReaderId, now_nanos: u64) -> bool {
@@ -355,6 +413,10 @@ impl App {
         self.network.as_ref()
     }
 
+    pub fn gpu(&self) -> Option<&GpuStatus> {
+        self.gpu.as_ref()
+    }
+
     /// What the hub shows: each metric hidden, waiting for its first value, or with it.
     pub fn overview(&self) -> Overview<'_> {
         let items = &self.config.items;
@@ -364,6 +426,10 @@ impl App {
             battery: Entry::of(items.battery, self.battery()),
             fan: Entry::of(items.fan, self.fan()),
             network: Entry::of(items.network, self.network().map(|status| &status.reading)),
+            gpu: Entry::of(
+                items.gpu,
+                self.gpu().and_then(|status| status.usage.as_ref()),
+            ),
         }
     }
 
@@ -377,6 +443,7 @@ impl App {
             ReaderId::Network => self
                 .network()
                 .map(|status| summary::network_rows(status.interface.as_deref(), &status.reading)),
+            ReaderId::Gpu => self.gpu().map(summary::gpu_rows),
         }
         .unwrap_or_default()
     }

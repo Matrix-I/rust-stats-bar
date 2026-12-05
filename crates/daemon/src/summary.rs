@@ -4,9 +4,11 @@ use statsbar_core::battery::{BatteryFigures, Estimate};
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::format::{fmt_bytes, fmt_gb, fmt_minutes, fmt_rate, rounded_int};
+use statsbar_core::gpu::EngineUsage;
 use statsbar_core::memory::MemoryBuckets;
 use statsbar_core::throughput::Reading;
 
+use crate::app::GpuStatus;
 use crate::config::Items;
 
 /// A whole percent for a label or a row: rounded, then clamped to what the label can draw.
@@ -129,6 +131,20 @@ pub fn network_title(reading: &Reading) -> String {
     )
 }
 
+pub fn gpu_rows(status: &GpuStatus) -> Vec<String> {
+    let mut rows = Vec::with_capacity(5);
+    if let Some(usage) = status.usage {
+        rows.push(format!("Render {} %", percent(usage.render_percent)));
+        rows.push(format!("Video {} %", percent(usage.video_percent)));
+        rows.push(format!("Copy {} %", percent(usage.copy_percent)));
+    }
+    if let Some(mhz) = status.frequency_mhz {
+        rows.push(format!("Frequency {mhz} MHz"));
+    }
+    rows.push(format!("Memory {}", fmt_bytes(status.memory_bytes)));
+    rows
+}
+
 /// What the hub shows for one metric.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Entry<T> {
@@ -161,6 +177,7 @@ pub struct Overview<'a> {
     pub battery: Entry<&'a BatteryFigures>,
     pub fan: Entry<&'a FanSpeed>,
     pub network: Entry<&'a Reading>,
+    pub gpu: Entry<&'a EngineUsage>,
 }
 
 impl Overview<'_> {
@@ -172,13 +189,14 @@ impl Overview<'_> {
             battery: Entry::waiting(items.battery),
             fan: Entry::waiting(items.fan),
             network: Entry::waiting(items.network),
+            gpu: Entry::waiting(items.gpu),
         }
     }
 }
 
 /// The hub's rows. A hidden metric is not read, so it has no row.
 pub fn hub_rows(overview: &Overview) -> Vec<String> {
-    let mut rows = Vec::with_capacity(5);
+    let mut rows = Vec::with_capacity(6);
     push(&mut rows, "CPU", overview.cpu, |load| {
         format!("CPU {} %", percent(load.usage_percent()))
     });
@@ -197,6 +215,9 @@ pub fn hub_rows(overview: &Overview) -> Vec<String> {
         format!("Fan {} RPM", fan.rpm)
     });
     push(&mut rows, "Network", overview.network, network_title);
+    push(&mut rows, "GPU", overview.gpu, |usage| {
+        format!("GPU {} %", percent(usage.max_percent()))
+    });
     rows
 }
 

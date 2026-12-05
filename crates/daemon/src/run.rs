@@ -191,6 +191,8 @@ impl Readers {
                 self.network = None;
                 self.iface_counters = None;
             }
+            // Task 4 wires `GpuReader`.
+            ReaderId::Gpu => {}
         }
     }
 }
@@ -217,7 +219,7 @@ struct Daemon {
     launcher: Launcher,
     hub_shown: Option<(Vec<String>, Items, bool)>,
     /// Indexed by `app::slot`.
-    items: [Option<Handle<MetricItem>>; 5],
+    items: [Option<Handle<MetricItem>>; 6],
     readers: Readers,
     server: Server,
     pages: Pages,
@@ -258,7 +260,7 @@ impl Daemon {
             commands: weak_commands,
             launcher,
             hub_shown: None,
-            items: Default::default(),
+            items: [None, None, None, None, None, None],
             readers: Readers::default(),
             server,
             pages,
@@ -563,6 +565,8 @@ impl Daemon {
                         .map(|status| network_look(&download, &status.reading))
                 })
             }
+            // Task 4 replaces this stub with `GpuReader`.
+            ReaderId::Gpu => Ok(None),
         };
         match result {
             Ok(redraw) => {

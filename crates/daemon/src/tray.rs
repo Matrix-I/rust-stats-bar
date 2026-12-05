@@ -31,6 +31,7 @@ pub fn metric_icon(reader: ReaderId) -> &'static str {
         // Yaru has no fan icon; moving air is the nearest.
         ReaderId::Fan => "weather-windy-symbolic",
         ReaderId::Network => "network-transmit-receive-symbolic",
+        ReaderId::Gpu => "video-display-symbolic",
     }
 }
 
@@ -62,7 +63,9 @@ pub fn download_label(download_text: &str) -> String {
 pub fn label_guide(reader: ReaderId) -> &'static str {
     match reader {
         ReaderId::Network => "↓999M",
-        ReaderId::Cpu | ReaderId::Memory | ReaderId::Battery | ReaderId::Fan => "100%",
+        ReaderId::Cpu | ReaderId::Memory | ReaderId::Battery | ReaderId::Fan | ReaderId::Gpu => {
+            "100%"
+        }
     }
 }
 
@@ -98,6 +101,8 @@ pub const FAN_MENU_ROWS: usize = 2;
 /// The most rows `summary::network_rows` gives: Interface, Download, Upload, Downloaded, and
 /// Uploaded.
 pub const NETWORK_MENU_ROWS: usize = 5;
+/// The most rows `summary::gpu_rows` gives: Render, Video, Copy, Frequency, and Memory.
+pub const GPU_MENU_ROWS: usize = 5;
 pub const OPEN_DETAILS: &str = "Open details…";
 
 /// Rows kept from the start in each metric menu so showing rows later never shifts menu ids.
@@ -108,6 +113,7 @@ fn reserved_rows(reader: ReaderId) -> usize {
         ReaderId::Battery => BATTERY_MENU_ROWS,
         ReaderId::Fan => FAN_MENU_ROWS,
         ReaderId::Network => NETWORK_MENU_ROWS,
+        ReaderId::Gpu => GPU_MENU_ROWS,
     }
 }
 
@@ -143,6 +149,7 @@ pub fn name(reader: ReaderId) -> &'static str {
         ReaderId::Battery => "Battery",
         ReaderId::Fan => "Fan",
         ReaderId::Network => "Network",
+        ReaderId::Gpu => "GPU",
     }
 }
 
@@ -154,6 +161,7 @@ impl ksni::Tray for MetricItem {
             ReaderId::Battery => "statsbar-battery",
             ReaderId::Fan => "statsbar-fan",
             ReaderId::Network => "statsbar-network",
+            ReaderId::Gpu => "statsbar-gpu",
         }
         .to_owned()
     }

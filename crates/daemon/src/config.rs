@@ -46,6 +46,7 @@ pub struct Items {
     pub battery: bool,
     pub fan: bool,
     pub network: bool,
+    pub gpu: bool,
 }
 
 impl Default for Items {
@@ -56,6 +57,7 @@ impl Default for Items {
             battery: true,
             fan: true,
             network: true,
+            gpu: true,
         }
     }
 }
@@ -68,6 +70,7 @@ impl Items {
             ReaderId::Battery => self.battery,
             ReaderId::Fan => self.fan,
             ReaderId::Network => self.network,
+            ReaderId::Gpu => self.gpu,
         }
     }
 
@@ -78,6 +81,7 @@ impl Items {
             ReaderId::Battery => &mut self.battery,
             ReaderId::Fan => &mut self.fan,
             ReaderId::Network => &mut self.network,
+            ReaderId::Gpu => &mut self.gpu,
         };
         *flag = shown;
     }
@@ -126,6 +130,7 @@ pub fn update_text(existing: &str, config: &Config) -> Result<String, ConfigErro
         ("battery", shown.battery),
         ("fan", shown.fan),
         ("network", shown.network),
+        ("gpu", shown.gpu),
     ] {
         items.insert(key.to_owned(), toml::Value::Boolean(value));
     }

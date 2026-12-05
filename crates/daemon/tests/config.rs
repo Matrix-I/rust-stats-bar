@@ -41,7 +41,7 @@ fn a_missing_key_keeps_its_default() {
 
 #[test]
 fn unknown_keys_and_tables_are_ignored() {
-    let parsed = config::parse("[items]\ngpu = true\n[future]\nx = 1\n").expect("valid");
+    let parsed = config::parse("[items]\nfuture_item = true\n[future]\nx = 1\n").expect("valid");
     assert_eq!(parsed, shown(true, true));
 }
 
@@ -180,6 +180,7 @@ fn saving_writes_every_item_key() {
             battery: false,
             fan: true,
             network: false,
+            gpu: false,
         },
         ..Config::default()
     };
@@ -192,9 +193,22 @@ fn saving_writes_every_item_key() {
         ("battery", false),
         ("fan", true),
         ("network", false),
+        ("gpu", false),
     ] {
         assert_eq!(items[key].as_bool(), Some(expected), "{key}");
     }
+}
+
+#[test]
+fn missing_gpu_key_defaults_to_true_and_update_text_writes_gpu() {
+    let parsed = config::parse("[items]\ncpu = false\n").expect("valid");
+    assert!(parsed.items.gpu);
+    let mut cfg = Config::default();
+    cfg.items.gpu = false;
+    let updated = config::update_text("[network]\npublic_ip = false\n", &cfg).expect("update");
+    let reparsed = config::parse(&updated).expect("reparse");
+    assert!(!reparsed.items.gpu);
+    assert!(!reparsed.network.public_ip);
 }
 
 #[test]

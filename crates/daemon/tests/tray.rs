@@ -8,8 +8,8 @@ use statsbard::app::READERS;
 use statsbard::config::Items;
 use statsbard::summary;
 use statsbard::tray::{
-    self, BATTERY_MENU_ROWS, CPU_MENU_ROWS, FAN_MENU_ROWS, Hub, Look, MEMORY_MENU_ROWS, MetricItem,
-    NETWORK_MENU_ROWS, OPEN_DETAILS,
+    self, BATTERY_MENU_ROWS, CPU_MENU_ROWS, FAN_MENU_ROWS, GPU_MENU_ROWS, Hub, Look,
+    MEMORY_MENU_ROWS, MetricItem, NETWORK_MENU_ROWS, OPEN_DETAILS,
 };
 
 fn hub(capacity: usize) -> (Hub, async_channel::Receiver<Command>) {
@@ -20,6 +20,7 @@ fn hub(capacity: usize) -> (Hub, async_channel::Receiver<Command>) {
         battery: true,
         fan: false,
         network: true,
+        gpu: true,
     };
     (Hub::new(sender, items, true), receiver)
 }
@@ -69,6 +70,7 @@ fn the_hub_menu_lists_rows_switches_and_quit() {
             "[x] Show Battery",
             "[ ] Show Fan",
             "[x] Show Network",
+            "[x] Show GPU",
             "---",
             "[x] Launch at login",
             "---",
@@ -83,8 +85,15 @@ fn the_hub_menu_lists_rows_switches_and_quit() {
 fn a_new_hub_already_has_a_row_for_each_shown_metric() {
     let (hub, _receiver) = hub(8);
     assert_eq!(
-        labels(&hub.menu())[..5],
-        ["CPU —", "Battery —", "Network —", "---", "[x] Show CPU"]
+        labels(&hub.menu())[..6],
+        [
+            "CPU —",
+            "Battery —",
+            "Network —",
+            "GPU —",
+            "---",
+            "[x] Show CPU"
+        ]
     );
 }
 
@@ -107,6 +116,7 @@ fn each_switch_and_quit_send_their_command() {
         ("Show Battery", Command::Toggle(ReaderId::Battery)),
         ("Show Fan", Command::Toggle(ReaderId::Fan)),
         ("Show Network", Command::Toggle(ReaderId::Network)),
+        ("Show GPU", Command::Toggle(ReaderId::Gpu)),
         ("Launch at login", Command::ToggleLaunchAtLogin),
         ("Quit", Command::Quit),
     ] {
@@ -148,6 +158,7 @@ fn every_metric_has_its_yaru_icon() {
             "battery-missing-symbolic",
             "weather-windy-symbolic",
             "network-transmit-receive-symbolic",
+            "video-display-symbolic",
         ]
     );
     let icons: Vec<String> = READERS.map(|id| item(id).0.icon_name()).to_vec();
@@ -210,6 +221,7 @@ fn metric_item_ids_are_stable_and_rows_are_not_clickable() {
             "statsbar-battery",
             "statsbar-fan",
             "statsbar-network",
+            "statsbar-gpu",
         ]
     );
     let (mut fan, _receiver) = item(ReaderId::Fan);
@@ -239,6 +251,16 @@ fn a_percent_item_shows_its_icon_percent_label_and_titled_name() {
             icon: "weather-windy-symbolic".to_owned(),
             label: "100%".to_owned(),
             title: "Fan 100 %".to_owned(),
+        }
+    );
+    assert_eq!(tray::name(ReaderId::Gpu), "GPU");
+    assert_eq!(tray::label_guide(ReaderId::Gpu), "100%");
+    assert_eq!(
+        tray::percent_look(ReaderId::Gpu, 45),
+        Look {
+            icon: "video-display-symbolic".to_owned(),
+            label: "45%".to_owned(),
+            title: "GPU 45 %".to_owned(),
         }
     );
 }
@@ -367,6 +389,32 @@ fn every_row_the_summaries_give_has_a_place() {
         summary::network_rows(Some("wlan0"), &reading).len(),
         NETWORK_MENU_ROWS
     );
+    let gpu = statsbard::app::GpuStatus {
+        model: Some("UHD Graphics 620".to_owned()),
+        usage: Some(statsbar_core::gpu::EngineUsage {
+            render_percent: 10.0,
+            video_percent: 45.0,
+            copy_percent: 0.0,
+        }),
+        frequency_mhz: Some(800),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+        memory_bytes: 64 * 1024 * 1024,
+    };
+    assert_eq!(GPU_MENU_ROWS, 5);
+    assert_eq!(summary::gpu_rows(&gpu).len(), GPU_MENU_ROWS);
+}
+
+#[test]
+fn gpu_item_shows_rows_without_open_details_until_its_page_exists() {
+    let (mut gpu, receiver) = item(ReaderId::Gpu);
+    gpu.rows = vec!["Memory 67.1 MB".to_owned()];
+    assert_eq!(
+        entries(&gpu.menu()),
+        [("Memory 67.1 MB".to_owned(), false, true)]
+    );
+    gpu.activate(0, 0);
+    assert!(receiver.try_recv().is_err());
 }
 
 #[test]

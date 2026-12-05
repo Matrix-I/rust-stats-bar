@@ -17,6 +17,7 @@ pub enum ReaderId {
     Battery,
     Fan,
     Network,
+    Gpu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

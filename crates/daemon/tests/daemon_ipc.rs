@@ -398,10 +398,8 @@ impl Panel {
     }
 }
 
-const ALL_HIDDEN: &str =
-    "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n";
-const CPU_SHOWN: &str =
-    "[items]\ncpu = true\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n";
+const ALL_HIDDEN: &str = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n";
+const CPU_SHOWN: &str = "[items]\ncpu = true\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n";
 
 #[test]
 fn pages_of_hidden_items_are_served_and_switched() {
@@ -677,7 +675,7 @@ fn the_cpu_menu_keeps_its_ids_while_its_rows_fill_in() {
 
 #[test]
 fn network_page_is_served_over_socket_with_public_ip_disabled() {
-    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n\n[network]\npublic_ip = false\n";
+    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n\n[network]\npublic_ip = false\n";
     let session = Session::new("net-page", config);
     let (_daemon, _log, _hub) = session.start();
     let mut panel = session.panel();

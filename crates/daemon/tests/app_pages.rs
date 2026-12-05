@@ -3,7 +3,7 @@
 use statsbar_core::cpu::CoreTicks;
 use statsbar_core::ipc::Page;
 use statsbar_core::memory::MemInfo;
-use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Memory, Network};
+use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Gpu, Memory, Network};
 use statsbard::app::{App, READERS, menu_page_of, pages_for_reader, readers_of};
 use statsbard::config::{Config, Items};
 use statsbard::summary;
@@ -52,6 +52,7 @@ fn each_page_has_its_readers() {
     assert_eq!(pages_for_reader(Battery), &[Page::Battery]);
     assert_eq!(pages_for_reader(Fan), &[Page::Battery]);
     assert_eq!(pages_for_reader(Network), &[Page::Network]);
+    assert_eq!(pages_for_reader(Gpu), &[]);
 }
 
 #[test]
@@ -232,7 +233,7 @@ fn refresh_without_an_open_page_does_nothing() {
 fn every_metric_with_closed_page_follows_its_visibility() {
     let app = only(&[Battery]);
     assert!(app.is_read(Battery));
-    assert!(!app.is_read(Fan) && !app.is_read(Network));
+    assert!(!app.is_read(Fan) && !app.is_read(Network) && !app.is_read(Gpu));
 }
 
 #[test]
@@ -242,6 +243,7 @@ fn every_metric_has_its_menu_page() {
     assert_eq!(menu_page_of(Battery), Some(Page::Battery));
     assert_eq!(menu_page_of(Fan), Some(Page::Battery));
     assert_eq!(menu_page_of(Network), Some(Page::Network));
+    assert_eq!(menu_page_of(Gpu), None);
 }
 
 #[test]
