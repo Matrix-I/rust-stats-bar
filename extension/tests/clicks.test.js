@@ -44,10 +44,10 @@ async function noErrors() {
     equal(errors.splice(0), [], 'onError calls');
 }
 
-test('the page items are all five metric items', () => {
+test('the page items are all six metric items', () => {
     equal(
         [...PAGE_ITEM_IDS].sort(),
-        ['statsbar-battery', 'statsbar-cpu', 'statsbar-fan', 'statsbar-memory', 'statsbar-network'],
+        ['statsbar-battery', 'statsbar-cpu', 'statsbar-fan', 'statsbar-gpu', 'statsbar-memory', 'statsbar-network'],
         'ids',
     );
 });
@@ -58,7 +58,7 @@ test('appindicator roles are recognised and others are not', () => {
     equal(isAppIndicatorRole(undefined), false, 'no role');
 });
 
-for (const id of ['statsbar-cpu', 'statsbar-memory', 'statsbar-battery', 'statsbar-fan', 'statsbar-network']) {
+for (const id of ['statsbar-cpu', 'statsbar-memory', 'statsbar-battery', 'statsbar-fan', 'statsbar-network', 'statsbar-gpu']) {
     test(`a primary press on ${id} closes the menu and opens the page at the press`, async () => {
         const {button, calls} = fakeButton(id);
         equal(openOnPrimaryPress(button, press(PRIMARY), PRIMARY, recordError), 'opened', 'outcome');
@@ -78,7 +78,7 @@ for (const id of ['statsbar-hub', 'org.other.App']) {
     });
 }
 
-for (const id of ['statsbar-cpu', 'statsbar-battery', 'statsbar-fan', 'statsbar-network']) {
+for (const id of ['statsbar-cpu', 'statsbar-battery', 'statsbar-fan', 'statsbar-network', 'statsbar-gpu']) {
     for (const [name, which] of [['secondary', SECONDARY], ['middle', MIDDLE]]) {
         test(`a ${name} press on ${id} is left alone`, async () => {
             const {button, calls} = fakeButton(id);
