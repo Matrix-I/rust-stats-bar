@@ -168,46 +168,84 @@ pub fn parse_pci_id_hex(text: &str) -> Option<u16> {
     u16::from_str_radix(hex, 16).ok()
 }
 
-/// Looks up a PCI device name in the text of `/usr/share/misc/pci.ids`.
-pub fn lookup_pci_device(pci_ids: &str, vendor_id: u16, device_id: u16) -> Option<String> {
-    let mut in_vendor = false;
-    for line in pci_ids.lines() {
+/// Result of feeding one line of `pci.ids` into [`PciIdsLookup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PciLookupStep {
+    /// Keep feeding lines.
+    Continue,
+    /// Matching device name found.
+    Found(String),
+    /// Search terminated without a match (passed the vendor block or reached `C ` classes).
+    Done,
+}
+
+/// Incremental line-by-line state machine for looking up a device name in `pci.ids`.
+#[derive(Debug, Clone)]
+pub struct PciIdsLookup {
+    vendor_id: u16,
+    device_id: u16,
+    in_vendor: bool,
+}
+
+impl PciIdsLookup {
+    pub fn new(vendor_id: u16, device_id: u16) -> Self {
+        Self {
+            vendor_id,
+            device_id,
+            in_vendor: false,
+        }
+    }
+
+    pub fn step(&mut self, line: &str) -> PciLookupStep {
+        let line = line.trim_end_matches(['\r', '\n']);
         if line.is_empty() || line.starts_with('#') {
-            continue;
+            return PciLookupStep::Continue;
         }
         if !line.starts_with('\t') {
             if line.starts_with("C ") {
-                return None;
+                return PciLookupStep::Done;
             }
-            let mut parts = line.split_whitespace();
-            let Some(id_str) = parts.next() else {
-                continue;
+            let Some(id_str) = line.split_whitespace().next() else {
+                return PciLookupStep::Continue;
             };
             if id_str.len() == 4 {
                 if let Ok(vendor) = u16::from_str_radix(id_str, 16) {
-                    if in_vendor {
-                        return None;
+                    if self.in_vendor {
+                        return PciLookupStep::Done;
                     }
-                    in_vendor = vendor == vendor_id;
+                    self.in_vendor = vendor == self.vendor_id;
                 }
             }
-            continue;
+            return PciLookupStep::Continue;
         }
-        if in_vendor && !line.starts_with("\t\t") {
+        if self.in_vendor && !line.starts_with("\t\t") {
             let rest = &line[1..];
             let Some((id_str, name)) = rest.split_once(' ') else {
-                continue;
+                return PciLookupStep::Continue;
             };
             if id_str.len() == 4 {
                 if let Ok(device) = u16::from_str_radix(id_str, 16) {
-                    if device == device_id {
+                    if device == self.device_id {
                         let trimmed = name.trim();
                         if !trimmed.is_empty() {
-                            return Some(trimmed.to_owned());
+                            return PciLookupStep::Found(trimmed.to_owned());
                         }
                     }
                 }
             }
+        }
+        PciLookupStep::Continue
+    }
+}
+
+/// Looks up a PCI device name in the text of `/usr/share/misc/pci.ids`.
+pub fn lookup_pci_device(pci_ids: &str, vendor_id: u16, device_id: u16) -> Option<String> {
+    let mut lookup = PciIdsLookup::new(vendor_id, device_id);
+    for line in pci_ids.lines() {
+        match lookup.step(line) {
+            PciLookupStep::Continue => {}
+            PciLookupStep::Found(name) => return Some(name),
+            PciLookupStep::Done => return None,
         }
     }
     None

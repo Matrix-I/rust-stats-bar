@@ -1,6 +1,6 @@
 use statsbar_core::gpu::{
-    EngineUsage, FdInfoClient, format_pci_fallback, lookup_pci_device, parse_fdinfo,
-    parse_pci_id_hex, total_memory_bytes,
+    EngineUsage, FdInfoClient, PciIdsLookup, PciLookupStep, format_pci_fallback, lookup_pci_device,
+    parse_fdinfo, parse_pci_id_hex, total_memory_bytes,
 };
 
 const I915_FDINFO: &str = "\
@@ -217,4 +217,58 @@ fn pci_id_hex_and_lookup() {
     );
     assert_eq!(lookup_pci_device(table, 0x8086, 0x9999), None);
     assert_eq!(lookup_pci_device(table, 0x1002, 0x3ea0), None);
+}
+
+#[test]
+fn pci_ids_lookup_steps_through_comments_wrong_vendor_class_section_and_match() {
+    let mut lookup = PciIdsLookup::new(0x8086, 0x3ea0);
+    assert_eq!(lookup.step("# comment\n"), PciLookupStep::Continue);
+    assert_eq!(lookup.step(""), PciLookupStep::Continue);
+    assert_eq!(
+        lookup.step("10de  NVIDIA Corporation\n"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        lookup.step("\t3ea0  Wrong Vendor Device\n"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        lookup.step("8086  Intel Corporation\n"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        lookup.step("\t1234  Other Intel Device\n"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        lookup.step("\t\t1028 3ea0  Subsystem Ignored\n"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        lookup.step("\t3ea0  WhiskeyLake-U GT2 [UHD Graphics 620]\r\n"),
+        PciLookupStep::Found("WhiskeyLake-U GT2 [UHD Graphics 620]".to_owned())
+    );
+
+    // Leaving the matching vendor section terminates the search.
+    let mut next_vendor = PciIdsLookup::new(0x8086, 0x9999);
+    assert_eq!(
+        next_vendor.step("8086  Intel Corporation"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        next_vendor.step("\t3ea0  WhiskeyLake-U GT2 [UHD Graphics 620]"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(next_vendor.step("8087  Other Vendor"), PciLookupStep::Done);
+
+    // Reaching the PCI device classes section (`C `) terminates the search.
+    let mut class_section = PciIdsLookup::new(0x1002, 0x3ea0);
+    assert_eq!(
+        class_section.step("8086  Intel Corporation"),
+        PciLookupStep::Continue
+    );
+    assert_eq!(
+        class_section.step("C 00  Unclassified device"),
+        PciLookupStep::Done
+    );
 }

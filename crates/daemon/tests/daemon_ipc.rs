@@ -10,7 +10,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_lite::{StreamExt, future};
 use statsbar_core::ipc::{CpuPage, Event, MemoryPage};
@@ -25,6 +25,7 @@ const MAX_SKIPPED: usize = 16;
 const WATCH_CPU: &str = "{\"type\":\"subscribe\",\"page\":\"cpu\"}\n";
 const DBUSMENU: &str = "com.canonical.dbusmenu";
 const WATCH_MEMORY: &str = "{\"type\":\"subscribe\",\"page\":\"memory\"}\n";
+const WATCH_GPU: &str = "{\"type\":\"subscribe\",\"page\":\"gpu\"}\n";
 const REFRESH: &str = "{\"type\":\"refresh\"}\n";
 const UNWATCH: &str = "{\"type\":\"unsubscribe\"}\n";
 /// The daemon ignores a refresh sooner than this after the page's last reading.
@@ -749,5 +750,57 @@ fn gpu_page_streams_when_watched_even_when_hidden() {
         threads,
         ["async-io", "statsbar-worker", "statsbard", "statsbard"],
         "the thread invariant"
+    );
+}
+
+#[test]
+fn a_refresh_updates_the_gpu_page_once_half_a_second_has_passed() {
+    let session = Session::new("gpu-refresh", ALL_HIDDEN);
+    let (_daemon, _log, _hub) = session.start();
+    let mut panel = session.panel();
+
+    panel.send(WATCH_GPU);
+    let first = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected first Gpu event, got {other:?}"),
+    };
+    assert_eq!(first.usage, None, "first sample only sets fdinfo baseline");
+
+    let second = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected second Gpu event, got {other:?}"),
+    };
+    assert!(second.usage.is_some(), "second GPU frame computes usage");
+
+    // Wait past MIN_REFRESH so the daemon accepts the refresh and publishes immediately.
+    std::thread::sleep(MIN_REFRESH);
+    let sent = Instant::now();
+    panel.send(REFRESH);
+    let refreshed = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected refreshed Gpu event, got {other:?}"),
+    };
+    assert!(
+        refreshed.usage.is_some(),
+        "refreshed GPU frame computes usage"
+    );
+    assert!(
+        sent.elapsed() < MIN_REFRESH,
+        "refresh did not publish promptly: {:?}",
+        sent.elapsed()
+    );
+
+    // A refresh sent right after is ignored, so the next frame waits for the regular cadence.
+    let after_refresh = Instant::now();
+    panel.send(REFRESH);
+    let next = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected regular Gpu event, got {other:?}"),
+    };
+    assert!(next.usage.is_some(), "regular GPU frame computes usage");
+    assert!(
+        after_refresh.elapsed() >= MIN_REFRESH,
+        "ignored refresh published too soon: {:?}",
+        after_refresh.elapsed()
     );
 }

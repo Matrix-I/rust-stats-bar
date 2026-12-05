@@ -6,7 +6,9 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
-use statsbar_core::gpu::{FdInfoClient, format_pci_fallback, parse_fdinfo, parse_pci_id_hex};
+use statsbar_core::gpu::{
+    FdInfoClient, PciIdsLookup, PciLookupStep, format_pci_fallback, parse_fdinfo, parse_pci_id_hex,
+};
 
 use crate::procfile::Reopening;
 
@@ -204,49 +206,17 @@ fn stream_pci_ids(path: &Path, vendor_id: u16, device_id: u16) -> Option<String>
     let file = File::open(path).ok()?;
     let mut reader = BufReader::new(file);
     let mut line = String::new();
-    let mut in_vendor = false;
+    let mut lookup = PciIdsLookup::new(vendor_id, device_id);
     loop {
         line.clear();
         let n = reader.read_line(&mut line).ok()?;
         if n == 0 {
             return None;
         }
-        let trimmed_end = line.trim_end_matches(['\r', '\n']);
-        if trimmed_end.is_empty() || trimmed_end.starts_with('#') {
-            continue;
-        }
-        if !trimmed_end.starts_with('\t') {
-            if trimmed_end.starts_with("C ") {
-                return None;
-            }
-            let Some(id_str) = trimmed_end.split_whitespace().next() else {
-                continue;
-            };
-            if id_str.len() == 4 {
-                if let Ok(vendor) = u16::from_str_radix(id_str, 16) {
-                    if in_vendor {
-                        return None;
-                    }
-                    in_vendor = vendor == vendor_id;
-                }
-            }
-            continue;
-        }
-        if in_vendor && !trimmed_end.starts_with("\t\t") {
-            let rest = &trimmed_end[1..];
-            let Some((id_str, name)) = rest.split_once(' ') else {
-                continue;
-            };
-            if id_str.len() == 4 {
-                if let Ok(device) = u16::from_str_radix(id_str, 16) {
-                    if device == device_id {
-                        let name = name.trim();
-                        if !name.is_empty() {
-                            return Some(name.to_owned());
-                        }
-                    }
-                }
-            }
+        match lookup.step(&line) {
+            PciLookupStep::Continue => {}
+            PciLookupStep::Found(name) => return Some(name),
+            PciLookupStep::Done => return None,
         }
     }
 }
