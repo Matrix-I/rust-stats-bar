@@ -229,32 +229,27 @@ fn refresh_without_an_open_page_does_nothing() {
 }
 
 #[test]
-fn items_without_a_page_follow_their_visibility_alone() {
+fn every_metric_with_closed_page_follows_its_visibility() {
     let app = only(&[Battery]);
     assert!(app.is_read(Battery));
     assert!(!app.is_read(Fan) && !app.is_read(Network));
 }
 
 #[test]
-fn only_cpu_and_memory_have_a_menu_page() {
+fn every_metric_has_its_menu_page() {
     assert_eq!(menu_page_of(Cpu), Some(Page::Cpu));
     assert_eq!(menu_page_of(Memory), Some(Page::Memory));
-    for id in [Battery, Fan, Network] {
-        assert_eq!(menu_page_of(id), None, "{id:?}");
-    }
+    assert_eq!(menu_page_of(Battery), Some(Page::Battery));
+    assert_eq!(menu_page_of(Fan), Some(Page::Battery));
+    assert_eq!(menu_page_of(Network), Some(Page::Network));
 }
 
 #[test]
 fn opening_battery_page_reads_both_battery_and_fan_when_hidden() {
-    use statsbar_core::ipc::Page;
-    use statsbar_core::schedule::ReaderId::{Battery, Fan};
-    use statsbard::app::{App, menu_page_of, pages_for_reader, readers_of};
-    use statsbard::config::Config;
-
     assert_eq!(readers_of(Page::Battery), &[Battery, Fan]);
     assert_eq!(pages_for_reader(Fan), &[Page::Battery]);
-    assert_eq!(menu_page_of(Battery), None);
-    assert_eq!(menu_page_of(Fan), None);
+    assert_eq!(menu_page_of(Battery), Some(Page::Battery));
+    assert_eq!(menu_page_of(Fan), Some(Page::Battery));
 
     let mut config = Config::default();
     config.items.battery = false;

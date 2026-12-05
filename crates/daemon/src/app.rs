@@ -49,12 +49,13 @@ pub fn pages_for_reader(id: ReaderId) -> &'static [Page] {
     }
 }
 
-/// Which page a tray item's "Open details…" opens. Battery, Fan, and Network join in Plan 05b.
+/// Which page a tray item's "Open details…" and left click open.
 pub fn menu_page_of(id: ReaderId) -> Option<Page> {
     match id {
         ReaderId::Cpu => Some(Page::Cpu),
         ReaderId::Memory => Some(Page::Memory),
-        ReaderId::Battery | ReaderId::Fan | ReaderId::Network => None,
+        ReaderId::Battery | ReaderId::Fan => Some(Page::Battery),
+        ReaderId::Network => Some(Page::Network),
     }
 }
 

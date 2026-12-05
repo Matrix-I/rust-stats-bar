@@ -6,7 +6,13 @@
 // When they are missing, every press is left to that extension, which opens the menu as before.
 
 /** The StatusNotifierItem ids whose page a single primary click opens (statsbard's tray ids). */
-export const PAGE_ITEM_IDS = new Set(['statsbar-cpu', 'statsbar-memory']);
+export const PAGE_ITEM_IDS = new Set([
+    'statsbar-cpu',
+    'statsbar-memory',
+    'statsbar-battery',
+    'statsbar-fan',
+    'statsbar-network',
+]);
 
 const ROLE_PREFIX = 'appindicator-';
 
