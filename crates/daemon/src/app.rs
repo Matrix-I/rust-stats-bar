@@ -23,25 +23,39 @@ pub const READERS: [ReaderId; 5] = [
 ];
 
 /// Every page the panel can open.
-pub const PAGES: [Page; 2] = [Page::Cpu, Page::Memory];
+pub const PAGES: [Page; 4] = [Page::Cpu, Page::Memory, Page::Battery, Page::Network];
 
 /// A refresh sooner than this after the last read is ignored: the next read is under a second
 /// away anyway, and a load over a few milliseconds of ticks is noise.
 const MIN_REFRESH_NANOS: u64 = 500_000_000;
 
-/// The reader behind a page.
-pub fn reader_of(page: Page) -> ReaderId {
+/// The readers behind a page.
+pub fn readers_of(page: Page) -> &'static [ReaderId] {
     match page {
-        Page::Cpu => ReaderId::Cpu,
-        Page::Memory => ReaderId::Memory,
-        Page::Battery => ReaderId::Battery,
-        Page::Network => ReaderId::Network,
+        Page::Cpu => &[ReaderId::Cpu],
+        Page::Memory => &[ReaderId::Memory],
+        Page::Battery => &[ReaderId::Battery, ReaderId::Fan],
+        Page::Network => &[ReaderId::Network],
     }
 }
 
-/// The page that shows a reader, if one does.
-pub fn page_of(id: ReaderId) -> Option<Page> {
-    PAGES.into_iter().find(|&page| reader_of(page) == id)
+/// The pages affected when a reader produces a sample.
+pub fn pages_for_reader(id: ReaderId) -> &'static [Page] {
+    match id {
+        ReaderId::Cpu => &[Page::Cpu],
+        ReaderId::Memory => &[Page::Memory],
+        ReaderId::Battery | ReaderId::Fan => &[Page::Battery],
+        ReaderId::Network => &[Page::Network],
+    }
+}
+
+/// Which page a tray item's "Open details…" opens. Battery, Fan, and Network join in Plan 05b.
+pub fn menu_page_of(id: ReaderId) -> Option<Page> {
+    match id {
+        ReaderId::Cpu => Some(Page::Cpu),
+        ReaderId::Memory => Some(Page::Memory),
+        ReaderId::Battery | ReaderId::Fan | ReaderId::Network => None,
+    }
 }
 
 /// A menu click, sent from the `ksni` thread to the main loop.

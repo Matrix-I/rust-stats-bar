@@ -4,7 +4,7 @@ use statsbar_core::cpu::CoreTicks;
 use statsbar_core::ipc::Page;
 use statsbar_core::memory::MemInfo;
 use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Memory, Network};
-use statsbard::app::{App, READERS, page_of, reader_of};
+use statsbard::app::{App, READERS, menu_page_of, pages_for_reader, readers_of};
 use statsbard::config::{Config, Items};
 use statsbard::summary;
 
@@ -42,9 +42,16 @@ fn half_used() -> MemInfo {
 }
 
 #[test]
-fn each_page_has_its_reader() {
-    assert_eq!(reader_of(Page::Cpu), Cpu);
-    assert_eq!(reader_of(Page::Memory), Memory);
+fn each_page_has_its_readers() {
+    assert_eq!(readers_of(Page::Cpu), &[Cpu]);
+    assert_eq!(readers_of(Page::Memory), &[Memory]);
+    assert_eq!(readers_of(Page::Battery), &[Battery, Fan]);
+    assert_eq!(readers_of(Page::Network), &[Network]);
+    assert_eq!(pages_for_reader(Cpu), &[Page::Cpu]);
+    assert_eq!(pages_for_reader(Memory), &[Page::Memory]);
+    assert_eq!(pages_for_reader(Battery), &[Page::Battery]);
+    assert_eq!(pages_for_reader(Fan), &[Page::Battery]);
+    assert_eq!(pages_for_reader(Network), &[Page::Network]);
 }
 
 #[test]
@@ -229,10 +236,42 @@ fn items_without_a_page_follow_their_visibility_alone() {
 }
 
 #[test]
-fn only_cpu_and_memory_have_a_page() {
-    assert_eq!(page_of(Cpu), Some(Page::Cpu));
-    assert_eq!(page_of(Memory), Some(Page::Memory));
+fn only_cpu_and_memory_have_a_menu_page() {
+    assert_eq!(menu_page_of(Cpu), Some(Page::Cpu));
+    assert_eq!(menu_page_of(Memory), Some(Page::Memory));
     for id in [Battery, Fan, Network] {
-        assert_eq!(page_of(id), None, "{id:?}");
+        assert_eq!(menu_page_of(id), None, "{id:?}");
     }
+}
+
+#[test]
+fn opening_battery_page_reads_both_battery_and_fan_when_hidden() {
+    use statsbar_core::ipc::Page;
+    use statsbar_core::schedule::ReaderId::{Battery, Fan};
+    use statsbard::app::{App, menu_page_of, pages_for_reader, readers_of};
+    use statsbard::config::Config;
+
+    assert_eq!(readers_of(Page::Battery), &[Battery, Fan]);
+    assert_eq!(pages_for_reader(Fan), &[Page::Battery]);
+    assert_eq!(menu_page_of(Battery), None);
+    assert_eq!(menu_page_of(Fan), None);
+
+    let mut config = Config::default();
+    config.items.battery = false;
+    config.items.fan = false;
+    let mut app = App::new(config, false);
+    app.power_saver = true;
+    assert!(!app.is_read(Battery) && !app.is_read(Fan));
+
+    for &id in readers_of(Page::Battery) {
+        app.set_page_open(id, true);
+    }
+    assert!(app.is_read(Battery) && app.is_read(Fan));
+    let due = app.due(0);
+    assert!(due.contains(&Battery) && due.contains(&Fan));
+
+    for &id in readers_of(Page::Battery) {
+        app.set_page_open(id, false);
+    }
+    assert!(!app.is_read(Battery) && !app.is_read(Fan));
 }

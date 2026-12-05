@@ -437,7 +437,7 @@ fn pages_of_hidden_items_are_served_and_switched() {
     threads.sort();
     assert_eq!(
         threads,
-        ["async-io", "statsbard", "statsbard"],
+        ["async-io", "statsbar-worker", "statsbard", "statsbard"],
         "the thread invariant"
     );
 
@@ -673,4 +673,19 @@ fn the_cpu_menu_keeps_its_ids_while_its_rows_fill_in() {
         .find(|(_, label, _)| label.starts_with("Usage "))
         .expect("the usage row");
     assert!(usage.2, "the filled rows are shown");
+}
+
+#[test]
+fn network_page_is_served_over_socket_with_public_ip_disabled() {
+    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\n\n[network]\npublic_ip = false\n";
+    let session = Session::new("net-page", config);
+    let (_daemon, _log, _hub) = session.start();
+    let mut panel = session.panel();
+    panel.send("{\"type\":\"subscribe\",\"page\":\"network\"}\n");
+    let page = match panel.event() {
+        Event::Network(page) => page,
+        other => panic!("expected Network event, got {other:?}"),
+    };
+    assert!(!page.public_ip_enabled);
+    assert_eq!(page.public_ip, None);
 }
