@@ -9,6 +9,7 @@ pub mod battery;
 pub mod cpu;
 pub mod fan;
 pub mod format;
+pub mod gpu;
 pub mod history;
 pub mod ipc;
 pub mod label;
