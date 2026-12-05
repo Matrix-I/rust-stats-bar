@@ -4,12 +4,20 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use statsbar_core::battery::BatteryFigures;
 use statsbar_core::cpu::CpuLoad;
-use statsbar_core::ipc::{CpuPage, CpuProcess, MemoryPage, MemoryProcess, Page, ProcessInfo};
+use statsbar_core::fan::FanSpeed;
+use statsbar_core::ipc::{
+    BatteryPage, CpuPage, CpuProcess, MemoryPage, MemoryProcess, NetworkPage, Page, ProcessInfo,
+};
 use statsbar_core::memory::MemoryBuckets;
+use statsbar_core::network::{NetworkInfo, PingStats, PublicIp};
 use statsbar_core::process::{self, CpuSample, CpuUse};
 use statsbar_core::system::Thermal;
+use statsbar_core::throughput::Reading;
+use statsbar_readers::battery::BatteryDetailsReader;
 use statsbar_readers::cpu_details::CpuDetailsReader;
+use statsbar_readers::network::WirelessSignalReader;
 use statsbar_readers::pressure::PressureReader;
 use statsbar_readers::processes::ProcessReader;
 
@@ -21,6 +29,8 @@ const TOP_COUNT: usize = 6;
 const MIN_CPU_SCAN_NANOS: u64 = 500_000_000;
 /// As upstream's memory table.
 const MEMORY_SCAN_NANOS: u64 = 2_000_000_000;
+const PUBLIC_IP_TTL_NANOS: u64 = 600_000_000_000;
+const PING_INTERVAL_NANOS: u64 = 2_000_000_000;
 
 /// The numbers only the kernel knows.
 #[derive(Debug, Clone, Copy)]
@@ -44,12 +54,38 @@ struct Memory {
     failing: HashSet<&'static str>,
 }
 
+struct BatteryState {
+    details: BatteryDetailsReader,
+    failing: HashSet<&'static str>,
+}
+
+struct NetworkState {
+    wireless: WirelessSignalReader,
+    generation: u64,
+    ping: Option<PingStats>,
+    ping_requested_at: Option<u64>,
+    public_ip: Option<PublicIp>,
+    public_ip_fetched_at: Option<u64>,
+    failing: HashSet<&'static str>,
+}
+
+/// Worker jobs requested while assembling a [`NetworkPage`] snapshot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetworkWork {
+    pub generation: u64,
+    pub need_ping: bool,
+    pub need_public_ip: bool,
+}
+
 pub struct Pages {
     root: PathBuf,
     ticks_per_second: u64,
     reader: ProcessReader,
     cpu: Option<Cpu>,
     memory: Option<Memory>,
+    battery: Option<BatteryState>,
+    network: Option<NetworkState>,
+    next_net_generation: u64,
 }
 
 impl Pages {
@@ -60,6 +96,9 @@ impl Pages {
             reader: ProcessReader::new(root, system.own_uid, system.page_size),
             cpu: None,
             memory: None,
+            battery: None,
+            network: None,
+            next_net_generation: 1,
         }
     }
 
@@ -169,14 +208,150 @@ impl Pages {
         (page, newly_failing(&mut memory.failing, problems))
     }
 
-    /// The page's Refresh: its next reading scans the processes too.
-    pub fn refresh(&mut self, page: Page) {
-        // The CPU table already follows every reading.
-        if page != Page::Memory {
-            return;
+    /// The Battery page, and the problems that are new since the last call.
+    pub fn battery(
+        &mut self,
+        figures: BatteryFigures,
+        fan: Option<FanSpeed>,
+    ) -> (BatteryPage, Vec<Problem>) {
+        let state = self.battery.get_or_insert_with(|| BatteryState {
+            details: BatteryDetailsReader::new(&self.root),
+            failing: HashSet::new(),
+        });
+        let (identity, adapter, problems) = state.details.read();
+        let page = BatteryPage {
+            figures,
+            identity,
+            adapter,
+            fan,
+        };
+        (page, newly_failing(&mut state.failing, problems))
+    }
+
+    /// The Network page, pending worker requests, and new problems since the last call.
+    pub fn network(
+        &mut self,
+        now_nanos: u64,
+        mut info: Option<NetworkInfo>,
+        throughput: Reading,
+        public_ip_enabled: bool,
+    ) -> (NetworkPage, NetworkWork, Vec<Problem>) {
+        let next_gen = &mut self.next_net_generation;
+        let state = self.network.get_or_insert_with(|| {
+            let generation = *next_gen;
+            *next_gen += 1;
+            NetworkState {
+                wireless: WirelessSignalReader::new(&self.root),
+                generation,
+                ping: None,
+                ping_requested_at: None,
+                public_ip: None,
+                public_ip_fetched_at: None,
+                failing: HashSet::new(),
+            }
+        });
+        let mut problems = Vec::new();
+        let mut work = NetworkWork {
+            generation: state.generation,
+            need_ping: false,
+            need_public_ip: false,
+        };
+        if let Some(info) = &mut info {
+            if let Some(wifi) = &mut info.wifi {
+                match state.wireless.read(&info.interface) {
+                    Ok(dbm) => wifi.signal_dbm = dbm,
+                    Err(error) => problems.push(("wireless signal", error)),
+                }
+            }
+            // Wait for DHCP/SLAAC before probing ping or public IP so an Activating link does
+            // not fail immediately and trigger the 10-minute public-IP cooldown.
+            if info.ipv4.is_some() || info.ipv6.is_some() {
+                let ping_due = state
+                    .ping_requested_at
+                    .is_none_or(|at| now_nanos.saturating_sub(at) >= PING_INTERVAL_NANOS);
+                if ping_due {
+                    state.ping_requested_at = Some(now_nanos);
+                    work.need_ping = true;
+                }
+                if public_ip_enabled {
+                    let ip_due = state
+                        .public_ip_fetched_at
+                        .is_none_or(|at| now_nanos.saturating_sub(at) >= PUBLIC_IP_TTL_NANOS);
+                    if ip_due {
+                        work.need_public_ip = true;
+                    }
+                }
+            }
         }
-        if let Some(memory) = &mut self.memory {
-            memory.scanned_at = None;
+        let public_ip = if public_ip_enabled {
+            state.public_ip.clone()
+        } else {
+            None
+        };
+        let page = NetworkPage {
+            info,
+            throughput,
+            ping: state.ping,
+            public_ip,
+            public_ip_enabled,
+        };
+        (page, work, newly_failing(&mut state.failing, problems))
+    }
+
+    /// Invalidates cached ping and public IP state after an interface or route change.
+    pub fn on_interface_changed(&mut self) {
+        self.next_net_generation += 1;
+        if let Some(state) = &mut self.network {
+            state.generation = self.next_net_generation;
+            state.ping = None;
+            state.ping_requested_at = None;
+            state.public_ip = None;
+            state.public_ip_fetched_at = None;
+        }
+    }
+
+    /// Records a worker ping result when its generation still matches the active network page.
+    pub fn record_ping(&mut self, generation: u64, stats: Option<PingStats>) -> bool {
+        let Some(state) = &mut self.network else {
+            return false;
+        };
+        if state.generation != generation {
+            return false;
+        }
+        state.ping = stats;
+        true
+    }
+
+    /// Records a worker public IP result when its generation still matches the active network page.
+    pub fn record_public_ip(&mut self, generation: u64, now_nanos: u64, ip: PublicIp) -> bool {
+        let Some(state) = &mut self.network else {
+            return false;
+        };
+        if state.generation != generation {
+            return false;
+        }
+        let any = ip.ipv4.is_some() || ip.ipv6.is_some() || ip.country_code.is_some();
+        state.public_ip = any.then_some(ip);
+        state.public_ip_fetched_at = Some(now_nanos);
+        true
+    }
+
+    /// The page's Refresh: clears throttles so the next snapshot rescans or re-fetches.
+    pub fn refresh(&mut self, page: Page) {
+        match page {
+            Page::Memory => {
+                if let Some(memory) = &mut self.memory {
+                    memory.scanned_at = None;
+                }
+            }
+            Page::Network => {
+                if let Some(net) = &mut self.network {
+                    net.ping_requested_at = None;
+                    net.public_ip_fetched_at = None;
+                }
+            }
+            // The CPU table already follows every reading; battery details are static.
+            Page::Cpu | Page::Battery => {}
         }
     }
 
@@ -185,6 +360,11 @@ impl Pages {
         match page {
             Page::Cpu => self.cpu = None,
             Page::Memory => self.memory = None,
+            Page::Battery => self.battery = None,
+            Page::Network => {
+                self.next_net_generation += 1;
+                self.network = None;
+            }
         }
     }
 }

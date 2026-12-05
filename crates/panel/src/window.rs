@@ -34,6 +34,8 @@ fn page_name(page: Page) -> &'static str {
     match page {
         Page::Cpu => "cpu",
         Page::Memory => "memory",
+        Page::Battery => "battery",
+        Page::Network => "network",
     }
 }
 
@@ -434,6 +436,7 @@ impl Panel {
                 match *event {
                     Event::Cpu(page) => panel.cpu.show(&page),
                     Event::Memory(page) => panel.memory.show(&page),
+                    Event::Battery(_) | Event::Network(_) => {}
                     // The reader turns an error line into `Closed`.
                     Event::Error { .. } => {}
                 }

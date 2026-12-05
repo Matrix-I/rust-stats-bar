@@ -13,7 +13,7 @@ use ksni::{Category, MenuItem};
 use statsbar_core::schedule::ReaderId;
 use statsbar_core::throughput::Reading;
 
-use crate::app::{BatteryLabel, Command, READERS, page_of};
+use crate::app::{BatteryLabel, Command, READERS, menu_page_of};
 use crate::config::Items;
 use crate::summary::{self, Overview};
 
@@ -171,13 +171,13 @@ impl ksni::Tray for MetricItem {
 
     /// A left click opens the same page as "Open details…"; items without a page do nothing.
     fn activate(&mut self, _x: i32, _y: i32) {
-        if let Some(page) = page_of(self.reader) {
+        if let Some(page) = menu_page_of(self.reader) {
             send(&self.commands, Command::OpenPage(page));
         }
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
-        let Some(page) = page_of(self.reader) else {
+        let Some(page) = menu_page_of(self.reader) else {
             return self.rows.iter().map(|text| row(text)).collect();
         };
         let mut menu: Vec<MenuItem<Self>> = vec![

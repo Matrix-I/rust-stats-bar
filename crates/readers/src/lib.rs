@@ -14,6 +14,7 @@ pub mod fan;
 mod hwmon;
 pub mod memory;
 pub mod network;
+pub mod ping;
 pub mod pressure;
 pub mod processes;
 mod procfile;

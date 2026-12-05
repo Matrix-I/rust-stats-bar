@@ -15,7 +15,13 @@ fn only(shown: &[ReaderId]) -> App {
     for id in READERS {
         items.set_shown(id, shown.contains(&id));
     }
-    App::new(Config { items }, false)
+    App::new(
+        Config {
+            items,
+            ..Config::default()
+        },
+        false,
+    )
 }
 
 fn cpu_and_memory_shown() -> App {
@@ -87,6 +93,7 @@ fn a_hidden_item_is_never_read() {
                 fan: false,
                 network: false,
             },
+            ..Config::default()
         },
         false,
     );

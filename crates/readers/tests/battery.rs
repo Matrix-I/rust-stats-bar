@@ -1,3 +1,5 @@
+mod support;
+
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -112,4 +114,52 @@ fn an_adapter_value_other_than_0_or_1_is_invalid_data() {
         reader.read().expect_err("not a flag").kind(),
         ErrorKind::InvalidData
     );
+}
+
+#[test]
+fn battery_details_reads_identity_ucsi_missing_and_malformed() {
+    let tree = support::Tree::new("battery-details");
+    tree.write(
+        "sys/class/power_supply/BAT0/uevent",
+        "POWER_SUPPLY_MANUFACTURER=SMP\nPOWER_SUPPLY_MODEL_NAME=DELL C5GV285\nPOWER_SUPPLY_SERIAL_NUMBER=0000\nPOWER_SUPPLY_TECHNOLOGY=Li-poly\n",
+    );
+    tree.write(
+        "sys/class/power_supply/ucsi-source-psy-USBC000:001/uevent",
+        "POWER_SUPPLY_ONLINE=1\nPOWER_SUPPLY_VOLTAGE_MAX=20000000\nPOWER_SUPPLY_CURRENT_MAX=3000000\nPOWER_SUPPLY_USB_TYPE=C [PD] PD_PPS\n",
+    );
+
+    let mut reader = statsbar_readers::battery::BatteryDetailsReader::new(&tree.root);
+    let (identity, adapter, problems) = reader.read();
+    assert!(problems.is_empty(), "unexpected problems: {problems:?}");
+    assert_eq!(identity.manufacturer.as_deref(), Some("SMP"));
+    assert_eq!(identity.model.as_deref(), Some("DELL C5GV285"));
+    assert_eq!(identity.serial.as_deref(), Some("0000"));
+    assert_eq!(identity.technology.as_deref(), Some("Li-poly"));
+    assert_eq!(adapter.as_ref().and_then(|a| a.max_watts), Some(60.0));
+    assert_eq!(
+        adapter.as_ref().and_then(|a| a.usb_type.as_deref()),
+        Some("PD")
+    );
+
+    // Malformed UCSI reports a Problem and returns adapter = None.
+    tree.write(
+        "sys/class/power_supply/ucsi-source-psy-USBC000:001/uevent",
+        "POWER_SUPPLY_ONLINE=notabool\n",
+    );
+    let (_, adapter, problems) = reader.read();
+    assert_eq!(adapter, None);
+    assert_eq!(problems.len(), 1);
+    assert_eq!(problems[0].0, "usb-c adapter");
+
+    // Missing UCSI is not an error.
+    let no_ucsi = support::Tree::new("battery-details-no-ucsi");
+    no_ucsi.write(
+        "sys/class/power_supply/BAT0/uevent",
+        "POWER_SUPPLY_MANUFACTURER=SMP\n",
+    );
+    let mut reader = statsbar_readers::battery::BatteryDetailsReader::new(&no_ucsi.root);
+    let (identity, adapter, problems) = reader.read();
+    assert!(problems.is_empty());
+    assert_eq!(identity.manufacturer.as_deref(), Some("SMP"));
+    assert_eq!(adapter, None);
 }

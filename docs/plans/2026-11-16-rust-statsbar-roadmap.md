@@ -330,16 +330,32 @@ task. "Evidence" is what its end-to-end check must show.
   left no panel and the daemon's reads back from about 2370 to 6–31 a second. Cairo kept at Pss
   about 23 MB against 50–127 MB for GL; the daemon at Pss 2919 kB on a fresh start.
 
-### Plan 05 — Battery and Network pages
-- **Scope:** battery detail page; NetworkManager reader; Wi-Fi details; DNS; ping; public IP; the
-  worker thread (moved from 02b), with the public IP lookup as its first caller.
-- **Note:** the NetworkManager reader replaces `/proc/net/route` for the tray's interface, which
-  closes Plan 03's gap: an IPv6-only default route reads as `No active interface` until then.
-- **Tests:** NetworkManager property maps → `NetworkInfo` (wired, Wi-Fi, disconnected, no IPv6);
+### Plan 05a — Battery & Network daemon, readers, IPC v2 *(written: `docs/plans/2026-12-05-rust-statsbar-05a-battery-network-ipc.md`)*
+- **Scope:** battery identity, USB-C PD adapter (`ucsi-source-psy-USBC000:001`), and `dell_smm` fan
+  on `Event::Battery`; NetworkManager D-Bus watcher replacing `/proc/net/route` for the tray and
+  `Event::Network` (closes Plan 03's IPv6-only default-route gap); Wi-Fi details from NM +
+  `/proc/net/wireless`; DNS; unprivileged ICMP ping (`mean_ms`, `jitter_ms`); bounded `ureq` public
+  IP + country lookup behind `[network] public_ip = true`; single `statsbar-worker` thread (moved
+  from 02b) with coalescing and generation checks; IPC protocol bumped to v2.
+- **Tests:** NetworkManager property maps → `NetworkInfo` (wired, Wi-Fi, disconnected, IPv6-only);
   frequency → band and channel; `ping::stats(&[f64]) -> (mean, jitter)`; public-IP replies that are
-  empty, oversized or not an address.
-- **Evidence:** values match `nmcli device show`; unplugging the network clears the public IP; a
-  public-IP lookup held for its full timeout does not delay the tray's CPU label.
+  empty, oversized, or not an address; worker non-blocking and coalescing; protocol v2 handshake and
+  v1 `version_mismatch`.
+- **Evidence:** [the end-to-end run](../spikes/2026-12-05-05a-battery-network-ipc-e2e.md). Handshake
+  v2 accepted and v1 rejected with `version_mismatch`. `Event::Battery` arrived in `0.945 s` and
+  matched `BAT0/uevent`, UCSI `uevent`, and `dell_smm` (`fan1_input=3473`); `Event::Network` matched
+  `nmcli device show wlo1` and `/proc/net/wireless` (`-53 dBm`) with live `ping` (`56.70 ms` mean,
+  `0.37 ms` jitter) and parsed public IPv4/IPv6 + country; `public_ip = false` kept `public_ip`
+  null. Concurrent CPU ticks stayed at `0.993–1.010 s` during network/public-IP fetches. 5 threads
+  per invariant (`statsbard` ×2, `async-io`, `blocking-1`, `statsbar-worker`) at `Pss 3781 kB` idle
+  (`5274 kB` after TLS fetch). Online USB-C PD and live disconnect were not toggled on host and are
+  covered by unit/NM tests.
+
+### Plan 05b — Battery & Network panel pages and click extension *(next)*
+- **Scope:** GTK4/libadwaita Battery and Network pages in `statsbar-panel` speaking IPC v2; "Open
+  details…" menu items and single-click GNOME Shell extension support for Battery and Network.
+- **Evidence:** panel Battery and Network pages match `BAT0`, `dell_smm`, and `nmcli device show`;
+  single-click opens each page; closing the panel returns the daemon to its closed-page cadence.
 
 ### Plan 06 — GPU
 - **Scope:** fdinfo reader with the pid cache; three rings and a 60-sample history chart.

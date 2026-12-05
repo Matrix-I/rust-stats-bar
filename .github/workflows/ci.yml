@@ -54,5 +54,9 @@ jobs:
       # scripts/check-extension.sh runs the GNOME Shell extension's tests with gjs.
       - run: command -v gjs || (sudo apt-get update && sudo apt-get install -y --no-install-recommends gjs)
 
+      # tests/ping.rs and tests/worker.rs send real loopback ICMP datagrams; match Ubuntu Desktop's
+      # default ping_group_range so those tests run in CI instead of failing with PermissionDenied.
+      - run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+
       # The single verification entry point: fmt, clippy, tests and the core purity gate.
       - run: ./scripts/check.sh

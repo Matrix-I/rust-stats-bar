@@ -1,4 +1,8 @@
-use statsbar_core::network::{RouteError, default_route_interface, is_interface_name};
+use statsbar_core::network::{
+    ConnectionKind, NetworkInfo, NmRaw, NmWifiRaw, PingStats, PublicIp, RouteError, WifiBand,
+    WifiInfo, default_route_interface, is_interface_name, parse_country_code,
+    parse_proc_net_wireless, parse_public_ip_reply, ping_stats, wifi_band_and_channel,
+};
 
 const HEADER: &str =
     "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n";
@@ -101,4 +105,163 @@ fn interface_names_follow_the_kernels_rules() {
     ] {
         assert!(!is_interface_name(name), "{name}");
     }
+}
+
+#[test]
+fn wifi_frequency_maps_to_band_and_channel() {
+    assert_eq!(wifi_band_and_channel(2412), Some((WifiBand::Ghz24, 1)));
+    assert_eq!(wifi_band_and_channel(2437), Some((WifiBand::Ghz24, 6)));
+    assert_eq!(wifi_band_and_channel(2472), Some((WifiBand::Ghz24, 13)));
+    assert_eq!(wifi_band_and_channel(2484), Some((WifiBand::Ghz24, 14)));
+    assert_eq!(wifi_band_and_channel(5180), Some((WifiBand::Ghz5, 36)));
+    assert_eq!(wifi_band_and_channel(5240), Some((WifiBand::Ghz5, 48)));
+    assert_eq!(wifi_band_and_channel(5955), Some((WifiBand::Ghz6, 1)));
+    assert_eq!(wifi_band_and_channel(6115), Some((WifiBand::Ghz6, 33)));
+    assert_eq!(wifi_band_and_channel(0), None);
+    assert_eq!(wifi_band_and_channel(2413), None);
+    assert_eq!(wifi_band_and_channel(9000), None);
+}
+
+#[test]
+fn nm_raw_builds_wifi_wired_ipv6_only_empty_v4_gw_and_rejects_bad_interface() {
+    let wifi = NmRaw {
+        interface: "wlo1".to_owned(),
+        device_type: 2,
+        hw_address: Some("02:00:00:00:00:01".to_owned()),
+        ipv4_addresses: vec!["192.0.2.10".to_owned()],
+        ipv4_gateway: Some("192.0.2.1".to_owned()),
+        ipv4_dns: vec!["192.0.2.1".to_owned()],
+        ipv6_addresses: vec![
+            "fe80::21c3:325f:8bc9:3a85".to_owned(),
+            "2001:db8::4".to_owned(),
+        ],
+        ipv6_gateway: Some("fe80::1".to_owned()),
+        ipv6_dns: vec!["2001:db8::53".to_owned()],
+        wifi: Some(NmWifiRaw {
+            ssid: b"TestNet".to_vec(),
+            frequency_mhz: Some(5240),
+            strength_percent: Some(72),
+            bitrate_kbps: Some(1_733_300),
+        }),
+    };
+    let info = NetworkInfo::from_nm(&wifi).expect("wifi info");
+    assert_eq!(info.kind, ConnectionKind::Wifi);
+    assert_eq!(info.ipv4.as_deref(), Some("192.0.2.10"));
+    assert_eq!(info.ipv6.as_deref(), Some("2001:db8::4"));
+    assert_eq!(info.gateway.as_deref(), Some("192.0.2.1"));
+    assert_eq!(info.dns, vec!["192.0.2.1", "2001:db8::53"]);
+    assert_eq!(
+        info.wifi,
+        Some(WifiInfo {
+            ssid: "TestNet".to_owned(),
+            signal_percent: Some(72),
+            signal_dbm: None,
+            frequency_mhz: Some(5240),
+            band: Some(WifiBand::Ghz5),
+            channel: Some(48),
+            bitrate_mbps: Some(1733.3),
+        })
+    );
+
+    let wired_no_v6 = NmRaw {
+        interface: "enp0s25".to_owned(),
+        device_type: 1,
+        hw_address: None,
+        ipv4_addresses: vec!["10.0.0.2".to_owned()],
+        ipv4_gateway: Some("10.0.0.1".to_owned()),
+        ipv4_dns: vec!["10.0.0.1".to_owned()],
+        ipv6_addresses: vec![],
+        ipv6_gateway: None,
+        ipv6_dns: vec![],
+        wifi: None,
+    };
+    let info = NetworkInfo::from_nm(&wired_no_v6).expect("wired info");
+    assert_eq!(info.kind, ConnectionKind::Ethernet);
+    assert_eq!(info.ipv6, None);
+    assert_eq!(info.wifi, None);
+
+    // IPv6-only where NM reports empty string "" for ipv4_gateway must fall back to ipv6_gateway.
+    let v6_only = NmRaw {
+        interface: "enp0s25".to_owned(),
+        device_type: 1,
+        hw_address: None,
+        ipv4_addresses: vec![],
+        ipv4_gateway: Some("".to_owned()),
+        ipv4_dns: vec![],
+        ipv6_addresses: vec!["fe80::1".to_owned()],
+        ipv6_gateway: Some("fe80::ff".to_owned()),
+        ipv6_dns: vec!["2001:4860:4860::8888".to_owned()],
+        wifi: None,
+    };
+    let info = NetworkInfo::from_nm(&v6_only).expect("v6 only");
+    assert_eq!(info.ipv4, None);
+    assert_eq!(info.ipv6.as_deref(), Some("fe80::1"));
+    assert_eq!(info.gateway.as_deref(), Some("fe80::ff"));
+
+    let bad = NmRaw {
+        interface: "../bad".to_owned(),
+        ..wired_no_v6
+    };
+    assert_eq!(NetworkInfo::from_nm(&bad), None);
+}
+
+#[test]
+fn proc_net_wireless_extracts_dbm_for_matching_interface() {
+    let text = "\
+Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE
+ face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22
+  wlo1: 0000   62.  -48.  -256        0      0      0      0    105        0
+";
+    assert_eq!(parse_proc_net_wireless(text, "wlo1"), Some(-48));
+    assert_eq!(parse_proc_net_wireless(text, "eth0"), None);
+}
+
+#[test]
+fn ping_stats_computes_mean_and_jitter_and_rejects_invalid() {
+    assert_eq!(ping_stats(&[]), None);
+    assert_eq!(ping_stats(&[-1.0]), None);
+    assert_eq!(ping_stats(&[f64::NAN]), None);
+    assert_eq!(ping_stats(&[f64::INFINITY]), None);
+    assert_eq!(
+        ping_stats(&[12.5]),
+        Some(PingStats {
+            mean_ms: 12.5,
+            jitter_ms: 0.0,
+        })
+    );
+    let stats = ping_stats(&[10.0, 14.0, 12.0]).expect("valid samples");
+    assert!((stats.mean_ms - 12.0).abs() < 1e-9);
+    assert!((stats.jitter_ms - 3.0).abs() < 1e-9);
+}
+
+#[test]
+fn public_ip_and_country_parsers_reject_empty_oversized_and_non_address() {
+    assert_eq!(
+        parse_public_ip_reply("203.0.113.5\n").as_deref(),
+        Some("203.0.113.5")
+    );
+    assert_eq!(
+        parse_public_ip_reply(" 2001:db8::1 ").as_deref(),
+        Some("2001:db8::1")
+    );
+    assert_eq!(parse_public_ip_reply(""), None);
+    assert_eq!(parse_public_ip_reply("   \n"), None);
+    assert_eq!(parse_public_ip_reply("not-an-ip"), None);
+    assert_eq!(parse_public_ip_reply(&"1".repeat(65)), None);
+
+    assert_eq!(parse_country_code("vn\n").as_deref(), Some("VN"));
+    assert_eq!(parse_country_code("US").as_deref(), Some("US"));
+    assert_eq!(parse_country_code(""), None);
+    assert_eq!(parse_country_code("USA"), None);
+    assert_eq!(parse_country_code("12"), None);
+    assert_eq!(parse_country_code(&"A".repeat(65)), None);
+
+    assert_eq!(
+        PublicIp::default(),
+        PublicIp {
+            ipv4: None,
+            ipv6: None,
+            country_code: None,
+        }
+    );
 }

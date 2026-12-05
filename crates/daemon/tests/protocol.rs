@@ -24,8 +24,8 @@ fn json<T: serde::Serialize>(value: &T) -> String {
 
 #[test]
 fn the_first_line_names_protocol_1() {
-    assert_eq!(PROTOCOL_VERSION, 1);
-    assert_eq!(json(&Hello::current()), r#"{"protocol":1}"#);
+    assert_eq!(PROTOCOL_VERSION, 2);
+    assert_eq!(json(&Hello::current()), r#"{"protocol":2}"#);
 }
 
 #[test]
@@ -131,7 +131,7 @@ fn errors_have_these_exact_reasons() {
 
 #[test]
 fn unknown_fields_are_ignored() {
-    let hello: Hello = serde_json::from_str(r#"{"protocol":1,"client":"x"}"#).expect("parses");
+    let hello: Hello = serde_json::from_str(r#"{"protocol":2,"client":"x"}"#).expect("parses");
     assert_eq!(hello, Hello::current());
     let request: Request =
         serde_json::from_str(r#"{"type":"refresh","later":true}"#).expect("parses");
@@ -162,4 +162,77 @@ fn an_unknown_request_or_page_does_not_parse() {
     ] {
         assert!(serde_json::from_str::<Request>(line).is_err(), "{line}");
     }
+}
+
+#[test]
+fn battery_and_network_pages_round_trip_and_ignore_unknown_fields() {
+    use statsbar_core::battery::{BatteryFigures, BatteryIdentity, ChargeStatus};
+    use statsbar_core::fan::FanSpeed;
+    use statsbar_core::ipc::{BatteryPage, NetworkPage};
+    use statsbar_core::network::{PingStats, PublicIp};
+    use statsbar_core::throughput::Reading;
+
+    assert_eq!(
+        serde_json::to_string(&Request::Subscribe {
+            page: Page::Battery
+        })
+        .unwrap(),
+        r#"{"type":"subscribe","page":"battery"}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Request::Subscribe {
+            page: Page::Network
+        })
+        .unwrap(),
+        r#"{"type":"subscribe","page":"network"}"#
+    );
+
+    let battery = Event::Battery(BatteryPage {
+        figures: BatteryFigures {
+            percent: 80,
+            status: ChargeStatus::NotCharging,
+            estimate: None,
+            power_watts: Some(0.0),
+            health_percent: Some(64.8),
+            full_mah: Some(5803),
+            design_mah: Some(8948),
+            voltage_volts: Some(8.082),
+            cycles: None,
+            adapter_online: Some(true),
+        },
+        identity: BatteryIdentity::default(),
+        adapter: None,
+        fan: Some(FanSpeed {
+            rpm: 2400,
+            min_rpm: 0,
+            max_rpm: 5300,
+        }),
+    });
+    let mut value: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&battery).unwrap()).unwrap();
+    value["extra_future_field"] = serde_json::json!(true);
+    let parsed: Event = serde_json::from_value(value).unwrap();
+    assert_eq!(parsed, battery);
+
+    let network = Event::Network(NetworkPage {
+        info: None,
+        throughput: Reading {
+            download_total: 100,
+            upload_total: 50,
+            download_rate: 10.0,
+            upload_rate: 5.0,
+        },
+        ping: Some(PingStats {
+            mean_ms: 11.2,
+            jitter_ms: 0.8,
+        }),
+        public_ip: Some(PublicIp {
+            ipv4: Some("203.0.113.5".to_owned()),
+            ipv6: None,
+            country_code: Some("VN".to_owned()),
+        }),
+        public_ip_enabled: true,
+    });
+    let parsed: Event = serde_json::from_str(&serde_json::to_string(&network).unwrap()).unwrap();
+    assert_eq!(parsed, network);
 }

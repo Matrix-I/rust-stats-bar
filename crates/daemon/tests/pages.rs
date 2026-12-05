@@ -321,3 +321,238 @@ fn a_scan_too_soon_after_a_ranking_keeps_that_ranking() {
     let (soon, _) = pages.cpu(SECOND + SECOND / 2 - 1, None, false);
     assert_eq!(soon.processes, ranked.processes);
 }
+
+#[test]
+fn battery_page_reads_details_fan_and_closes_cleanly() {
+    use statsbar_core::battery::{BatteryFigures, ChargeStatus};
+    use statsbar_core::fan::FanSpeed;
+    use statsbar_core::ipc::Page;
+    use statsbard::pages::{Pages, System};
+
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pages-battery-test");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("sys/class/power_supply/BAT0")).unwrap();
+    std::fs::write(
+        root.join("sys/class/power_supply/BAT0/uevent"),
+        "POWER_SUPPLY_MANUFACTURER=SMP\nPOWER_SUPPLY_MODEL_NAME=DELL\n",
+    )
+    .unwrap();
+    let mut pages = Pages::new(
+        &root,
+        System {
+            own_uid: 1000,
+            page_size: 4096,
+            ticks_per_second: 100,
+        },
+    );
+    let figures = BatteryFigures {
+        percent: 80,
+        status: ChargeStatus::NotCharging,
+        estimate: None,
+        power_watts: None,
+        health_percent: None,
+        full_mah: None,
+        design_mah: None,
+        voltage_volts: None,
+        cycles: None,
+        adapter_online: Some(true),
+    };
+    let fan = Some(FanSpeed {
+        rpm: 2000,
+        min_rpm: 0,
+        max_rpm: 5300,
+    });
+    let (page, problems) = pages.battery(figures, fan);
+    assert!(problems.is_empty());
+    assert_eq!(page.identity.manufacturer.as_deref(), Some("SMP"));
+    assert_eq!(page.adapter, None);
+    assert_eq!(page.fan, fan);
+    pages.close(Page::Battery);
+}
+
+#[test]
+fn network_page_enriches_wifi_throttles_caches_guards_generation_and_handles_disconnect() {
+    use statsbar_core::ipc::Page;
+    use statsbar_core::network::{ConnectionKind, NetworkInfo, PingStats, PublicIp, WifiInfo};
+    use statsbar_core::throughput::Reading;
+    use statsbard::pages::{Pages, System};
+
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pages-network-test");
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("proc/net")).unwrap();
+    std::fs::write(
+        root.join("proc/net/wireless"),
+        "Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE\n face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22\n  wlo1: 0000   62.  -48.  -256        0      0      0      0    105        0\n",
+    )
+    .unwrap();
+    let mut pages = Pages::new(
+        &root,
+        System {
+            own_uid: 1000,
+            page_size: 4096,
+            ticks_per_second: 100,
+        },
+    );
+
+    let info = NetworkInfo {
+        interface: "wlo1".to_owned(),
+        kind: ConnectionKind::Wifi,
+        mac: None,
+        ipv4: Some("192.168.1.2".to_owned()),
+        ipv6: None,
+        gateway: Some("192.168.1.1".to_owned()),
+        dns: vec![],
+        wifi: Some(WifiInfo {
+            ssid: "TestNet".to_owned(),
+            signal_percent: Some(72),
+            signal_dbm: None,
+            frequency_mhz: Some(5240),
+            band: None,
+            channel: None,
+            bitrate_mbps: None,
+        }),
+    };
+    let reading = Reading::default();
+
+    // Disconnected (info = None) requests neither ping nor public IP.
+    let (page, work, _) = pages.network(500_000_000, None, reading, true);
+    assert!(!work.need_ping && !work.need_public_ip);
+    assert_eq!(page.info, None);
+
+    // Connected: enriches signal_dbm and requests ping + public IP.
+    let (page, work, _) = pages.network(1_000_000_000, Some(info.clone()), reading, true);
+    assert_eq!(
+        page.info
+            .as_ref()
+            .and_then(|i| i.wifi.as_ref())
+            .and_then(|w| w.signal_dbm),
+        Some(-48)
+    );
+    assert!(work.need_ping && work.need_public_ip);
+    let gen1 = work.generation;
+
+    assert!(pages.record_ping(
+        gen1,
+        Some(PingStats {
+            mean_ms: 10.0,
+            jitter_ms: 1.0
+        })
+    ));
+    assert!(pages.record_public_ip(
+        gen1,
+        1_000_000_000,
+        PublicIp {
+            ipv4: Some("203.0.113.5".to_owned()),
+            ipv6: None,
+            country_code: Some("VN".to_owned()),
+        },
+    ));
+
+    // 1 s later: ping throttled (2 s), public IP cached (10 min).
+    let (page, work, _) = pages.network(2_000_000_000, Some(info.clone()), reading, true);
+    assert!(!work.need_ping && !work.need_public_ip);
+    assert_eq!(page.ping.map(|p| p.mean_ms), Some(10.0));
+    assert_eq!(
+        page.public_ip.as_ref().and_then(|p| p.ipv4.as_deref()),
+        Some("203.0.113.5")
+    );
+
+    // Route change clears state and bumps generation; stale gen1 results are ignored.
+    pages.on_interface_changed();
+    assert!(!pages.record_public_ip(
+        gen1,
+        2_100_000_000,
+        PublicIp {
+            ipv4: Some("198.51.100.1".to_owned()),
+            ipv6: None,
+            country_code: None,
+        },
+    ));
+    let (page, work, _) = pages.network(2_500_000_000, Some(info.clone()), reading, true);
+    assert_eq!(page.ping, None);
+    assert_eq!(page.public_ip, None);
+    assert!(work.need_ping && work.need_public_ip && work.generation > gen1);
+
+    // All-None PublicIp reply respects 10 min cooldown (does not hammer endpoints every 1 s).
+    assert!(pages.record_public_ip(work.generation, 2_500_000_000, PublicIp::default()));
+    let (page, work2, _) = pages.network(3_500_000_000, Some(info.clone()), reading, true);
+    assert_eq!(page.public_ip, None);
+    assert!(!work2.need_public_ip);
+
+    // Manual refresh clears cooldown; disabled public_ip never requests it.
+    pages.refresh(Page::Network);
+    let (_, work3, _) = pages.network(3_600_000_000, Some(info.clone()), reading, true);
+    assert!(work3.need_ping && work3.need_public_ip);
+    let (page, work4, _) = pages.network(3_700_000_000, Some(info), reading, false);
+    assert!(!work4.need_public_ip && !page.public_ip_enabled);
+
+    // Closing drops state and rejects late worker results.
+    pages.close(Page::Network);
+    assert!(!pages.record_ping(
+        work3.generation,
+        Some(PingStats {
+            mean_ms: 5.0,
+            jitter_ms: 0.0
+        })
+    ));
+}
+
+#[test]
+fn pre_dhcp_connection_defers_ping_and_public_ip_until_address_arrives() {
+    use statsbar_core::network::{ConnectionKind, NetworkInfo, WifiInfo};
+    use statsbar_core::throughput::Reading;
+    use statsbard::pages::{Pages, System};
+
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pages-network-pre-dhcp");
+    let _ = std::fs::remove_dir_all(&root);
+    let mut pages = Pages::new(
+        &root,
+        System {
+            own_uid: 1000,
+            page_size: 4096,
+            ticks_per_second: 100,
+        },
+    );
+
+    let mut info = NetworkInfo {
+        interface: "wlo1".to_owned(),
+        kind: ConnectionKind::Wifi,
+        mac: None,
+        ipv4: None,
+        ipv6: None,
+        gateway: None,
+        dns: vec![],
+        wifi: Some(WifiInfo {
+            ssid: "TestNet".to_owned(),
+            signal_percent: Some(72),
+            signal_dbm: None,
+            frequency_mhz: Some(5240),
+            band: None,
+            channel: None,
+            bitrate_mbps: None,
+        }),
+    };
+    let reading = Reading::default();
+
+    // Activating link without IPv4 or IPv6 must not probe ping or burn public IP cooldown.
+    let (_page, work, problems) = pages.network(1_000_000_000, Some(info.clone()), reading, true);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(!work.need_ping);
+    assert!(!work.need_public_ip);
+
+    // Next tick (100 ms later) once DHCP assigns IPv4: both probes become due immediately.
+    info.ipv4 = Some("192.0.2.10".to_owned());
+    let (_page, work, problems) = pages.network(1_100_000_000, Some(info.clone()), reading, true);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(work.need_ping);
+    assert!(work.need_public_ip);
+
+    // IPv6-only address also triggers both on a fresh interface change.
+    pages.on_interface_changed();
+    info.ipv4 = None;
+    info.ipv6 = Some("2001:db8::4".to_owned());
+    let (_page, work, problems) = pages.network(1_200_000_000, Some(info), reading, true);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(work.need_ping);
+    assert!(work.need_public_ip);
+}

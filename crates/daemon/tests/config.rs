@@ -21,6 +21,7 @@ fn shown(cpu: bool, memory: bool) -> Config {
             memory,
             ..Items::default()
         },
+        ..Config::default()
     }
 }
 
@@ -180,6 +181,7 @@ fn saving_writes_every_item_key() {
             fan: true,
             network: false,
         },
+        ..Config::default()
     };
     let text = config::update_text("", &config).expect("valid input");
     let table: toml::Table = text.parse().expect("output is TOML");
@@ -205,4 +207,24 @@ fn each_reader_has_its_own_switch() {
             assert_eq!(items.shown(other), other != id, "{id:?} then {other:?}");
         }
     }
+}
+
+#[test]
+fn network_config_defaults_parses_and_survives_item_save() {
+    let default = statsbard::config::parse("").unwrap();
+    assert!(default.network.public_ip);
+    assert_eq!(default.network.ping_host, "1.1.1.1");
+
+    let custom_text = "[network]\npublic_ip = false\nping_host = \"8.8.8.8\"\n";
+    let custom = statsbard::config::parse(custom_text).unwrap();
+    assert!(!custom.network.public_ip);
+    assert_eq!(custom.network.ping_host, "8.8.8.8");
+
+    let mut updated = custom.clone();
+    updated.items.cpu = false;
+    let rewritten = statsbard::config::update_text(custom_text, &updated).unwrap();
+    let reparsed = statsbard::config::parse(&rewritten).unwrap();
+    assert!(!reparsed.items.cpu);
+    assert!(!reparsed.network.public_ip);
+    assert_eq!(reparsed.network.ping_host, "8.8.8.8");
 }

@@ -13,20 +13,25 @@ use async_channel::{Receiver, Sender, WeakSender};
 use futures_lite::{StreamExt, future};
 use ksni::{Handle, TrayMethods};
 use statsbar_core::ipc::{Event, Page};
+use statsbar_core::network::NetworkInfo;
 use statsbar_core::schedule::ReaderId;
+use statsbar_core::throughput::Reading;
 use statsbar_readers::battery::BatteryReader;
 use statsbar_readers::cpu::CpuReader;
 use statsbar_readers::fan::FanReader;
 use statsbar_readers::memory::MemoryReader;
-use statsbar_readers::network::NetworkReader;
+use statsbar_readers::network::{InterfaceCounters, NetworkReader};
 
-use crate::app::{App, Command, PAGES, READERS, page_of, reader_of, slot};
+use crate::app::{App, Command, NetworkStatus, PAGES, READERS, pages_for_reader, readers_of, slot};
 use crate::config::Items;
 use crate::ipc::{Change, Options, Server};
 use crate::launch::Launcher;
+use crate::nm::NetworkWatch;
 use crate::pages::{Pages, System};
 use crate::power::{ProfileWatch, is_power_saver};
+use crate::public_ip::Endpoints;
 use crate::tray::{Hub, Look, MetricItem, battery_look, network_look, percent_look};
+use crate::worker::{Worker, WorkerResult};
 use crate::{autostart, config, paths, summary};
 
 pub type BoxError = Box<dyn Error>;
@@ -172,6 +177,7 @@ struct Readers {
     battery: Option<BatteryReader>,
     fan: Option<FanReader>,
     network: Option<NetworkReader>,
+    iface_counters: Option<InterfaceCounters>,
 }
 
 impl Readers {
@@ -181,7 +187,10 @@ impl Readers {
             ReaderId::Memory => self.memory = None,
             ReaderId::Battery => self.battery = None,
             ReaderId::Fan => self.fan = None,
-            ReaderId::Network => self.network = None,
+            ReaderId::Network => {
+                self.network = None;
+                self.iface_counters = None;
+            }
         }
     }
 }
@@ -193,6 +202,9 @@ enum Wake {
     Profile(Result<String, BoxError>),
     ProfileEnded,
     Panel(Change),
+    NetworkChanged,
+    NetworkEnded,
+    Worker(WorkerResult),
 }
 
 struct Daemon {
@@ -210,13 +222,20 @@ struct Daemon {
     server: Server,
     pages: Pages,
     /// Each page as last published, indexed by `page_slot`, for a watcher that joins later.
-    published: [Option<Event>; 2],
+    published: [Option<Event>; 4],
+    worker: Worker,
+    nm_active: bool,
+    nm_info: Option<NetworkInfo>,
+    last_primary: Option<String>,
+    last_interface: Option<String>,
 }
 
 fn page_slot(page: Page) -> usize {
     match page {
         Page::Cpu => 0,
         Page::Memory => 1,
+        Page::Battery => 2,
+        Page::Network => 3,
     }
 }
 
@@ -244,6 +263,11 @@ impl Daemon {
             server,
             pages,
             published: Default::default(),
+            worker: Worker::spawn(Endpoints::production()),
+            nm_active: false,
+            nm_info: None,
+            last_primary: None,
+            last_interface: None,
         };
         for id in READERS {
             if daemon.app.is_visible(id) {
@@ -281,13 +305,41 @@ impl Daemon {
             None => None,
         };
 
+        let mut nm = match system {
+            Some(connection) => match bounded(
+                "network watch",
+                SETUP_TIMEOUT,
+                NetworkWatch::start(connection),
+            )
+            .await
+            {
+                Ok(Ok(watch)) => {
+                    self.nm_active = true;
+                    let (primary, info) = watch.read_state(connection).await;
+                    self.nm_info = info;
+                    self.last_primary = primary;
+                    self.last_interface = self.nm_info.as_ref().map(|i| i.interface.clone());
+                    Some(watch)
+                }
+                Ok(Err(error)) => {
+                    eprintln!("statsbard: NetworkManager unavailable: {error}");
+                    None
+                }
+                Err(error) => {
+                    eprintln!("statsbard: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
+
         let start = Instant::now();
         loop {
             let now = elapsed_nanos(start);
             self.sync_pages();
             self.launcher.reap();
             for id in self.app.due(now) {
-                self.sample(id, now).await;
+                self.sample(id, now, nm.as_ref(), system).await;
             }
             self.refresh_hub().await;
 
@@ -324,11 +376,38 @@ impl Daemon {
                 }
             };
 
-            let panel = async { Wake::Panel(self.server.next().await) };
+            let server = &mut self.server;
+            let worker = &mut self.worker;
+            let panel = async { Wake::Panel(server.next().await) };
+            let net_watch = async {
+                let Some(watch) = nm.as_mut() else {
+                    return future::pending().await;
+                };
+                match watch.next_change().await {
+                    Some(()) => Wake::NetworkChanged,
+                    None => Wake::NetworkEnded,
+                }
+            };
+            let worker_done = async {
+                match worker.recv().await {
+                    Some(result) => Wake::Worker(result),
+                    None => future::pending().await,
+                }
+            };
 
-            // Bound first, so the four futures (and their borrows of `profiles` and the server)
-            // are gone before the arms below change either.
-            let wake = future::or(timer, future::or(command, future::or(profile, panel))).await;
+            // Bound first, so the futures (and their borrows of `profiles`, `nm`, `server`,
+            // and `worker`) are gone before the arms below change any of them.
+            let wake = future::or(
+                timer,
+                future::or(
+                    command,
+                    future::or(
+                        profile,
+                        future::or(panel, future::or(net_watch, worker_done)),
+                    ),
+                ),
+            )
+            .await;
             match wake {
                 Wake::Timer => {}
                 Wake::Command(Command::Quit) | Wake::CommandsClosed => break,
@@ -342,14 +421,83 @@ impl Daemon {
                     eprintln!("statsbard: power profile updates ended; keeping the last value");
                     profiles = None;
                 }
+                Wake::NetworkChanged => {
+                    if let (Some(watch), Some(conn)) = (nm.as_ref(), system) {
+                        let (primary, info) = watch.read_state(conn).await;
+                        self.nm_info = info;
+                        let iface = self.nm_info.as_ref().map(|i| i.interface.clone());
+                        self.handle_network_change(primary, iface, elapsed_nanos(start));
+                    }
+                }
+                Wake::NetworkEnded => {
+                    eprintln!(
+                        "statsbard: NetworkManager updates ended; falling back to /proc/net/route"
+                    );
+                    nm = None;
+                    self.nm_active = false;
+                    self.nm_info = None;
+                    self.readers.close(ReaderId::Network);
+                    self.handle_network_change(None, None, elapsed_nanos(start));
+                }
+                Wake::Worker(result) => {
+                    let now = elapsed_nanos(start);
+                    let applied = match result {
+                        WorkerResult::Ping { generation, stats } => {
+                            self.pages.record_ping(generation, stats)
+                        }
+                        WorkerResult::PublicIp { generation, ip } => {
+                            self.pages.record_public_ip(generation, now, ip)
+                        }
+                    };
+                    if applied && self.server.watched(Page::Network) {
+                        self.publish(Page::Network, now);
+                    }
+                }
             }
         }
         self.shutdown().await;
         Ok(())
     }
 
+    fn handle_network_change(
+        &mut self,
+        primary: Option<String>,
+        interface: Option<String>,
+        now: u64,
+    ) {
+        if !network_identity_changed(
+            self.last_primary.as_deref(),
+            self.last_interface.as_deref(),
+            primary.as_deref(),
+            interface.as_deref(),
+        ) {
+            return;
+        }
+        self.last_primary = primary;
+        self.last_interface = interface;
+        self.pages.on_interface_changed();
+        self.published[page_slot(Page::Network)] = None;
+        if self.server.watched(Page::Network) {
+            self.publish(Page::Network, now);
+        }
+    }
+
     /// Reads one metric, records it, and redraws its item.
-    async fn sample(&mut self, id: ReaderId, now: u64) {
+    async fn sample(
+        &mut self,
+        id: ReaderId,
+        now: u64,
+        nm: Option<&NetworkWatch>,
+        system: Option<&zbus::Connection>,
+    ) {
+        if id == ReaderId::Network && self.server.watched(Page::Network) {
+            if let (Some(watch), Some(conn)) = (nm, system) {
+                let (primary, info) = watch.read_state(conn).await;
+                self.nm_info = info;
+                let iface = self.nm_info.as_ref().map(|i| i.interface.clone());
+                self.handle_network_change(primary, iface, now);
+            }
+        }
         let root = &self.files.root;
         let readers = &mut self.readers;
         let app = &mut self.app;
@@ -382,21 +530,44 @@ impl Daemon {
                     app.record_fan(now, speed)
                         .map(|value| percent_look(id, value))
                 }),
-            ReaderId::Network => read_with(
-                &mut readers.network,
-                || NetworkReader::open(root),
-                NetworkReader::read,
-            )
-            .map(|sample| {
-                let download = app.record_network(now, sample.as_ref())?;
-                app.network()
-                    .map(|status| network_look(&download, &status.reading))
-            }),
+            ReaderId::Network => {
+                let sample_result = if nm.is_some() {
+                    match self.nm_info.as_ref().map(|i| i.interface.as_str()) {
+                        Some(iface) => {
+                            let counters = readers
+                                .iface_counters
+                                .get_or_insert_with(|| InterfaceCounters::new(root));
+                            counters.read(iface).map(Some)
+                        }
+                        None => Ok(None),
+                    }
+                } else {
+                    read_with(
+                        &mut readers.network,
+                        || NetworkReader::open(root),
+                        NetworkReader::read,
+                    )
+                };
+                sample_result.map(|sample| {
+                    if nm.is_none() {
+                        let iface = sample.as_ref().map(|s| s.interface.clone());
+                        if iface != self.last_interface {
+                            self.last_primary = None;
+                            self.last_interface = iface;
+                            self.pages.on_interface_changed();
+                            self.published[page_slot(Page::Network)] = None;
+                        }
+                    }
+                    let download = app.record_network(now, sample.as_ref())?;
+                    app.network()
+                        .map(|status| network_look(&download, &status.reading))
+                })
+            }
         };
         match result {
             Ok(redraw) => {
                 self.refresh_item(id, redraw).await;
-                if let Some(page) = page_of(id) {
+                for &page in pages_for_reader(id) {
                     self.publish(page, now);
                 }
             }
@@ -407,16 +578,19 @@ impl Daemon {
     /// Follows who watches each page. Run every pass, since a connection also ends when a write
     /// to it fails.
     fn sync_pages(&mut self) {
-        for page in PAGES {
-            let id = reader_of(page);
-            let open = self.server.watched(page);
+        for id in READERS {
+            let open = PAGES
+                .iter()
+                .any(|&page| self.server.watched(page) && readers_of(page).contains(&id));
             self.app.set_page_open(id, open);
-            if !open {
-                self.pages.close(page);
-                self.published[page_slot(page)] = None;
-            }
             if !self.app.is_read(id) {
                 self.readers.close(id);
+            }
+        }
+        for page in PAGES {
+            if !self.server.watched(page) {
+                self.pages.close(page);
+                self.published[page_slot(page)] = None;
             }
         }
     }
@@ -434,7 +608,13 @@ impl Daemon {
             }
             Change::Refresh(page) => {
                 // An ignored refresh must not make the next reading a full scan either.
-                if self.app.refresh(reader_of(page), now) {
+                let mut taken = false;
+                for &id in readers_of(page) {
+                    if self.app.refresh(id, now) {
+                        taken = true;
+                    }
+                }
+                if taken {
                     self.pages.refresh(page);
                 }
             }
@@ -460,6 +640,31 @@ impl Daemon {
                 };
                 let (snapshot, problems) = self.pages.memory(now, buckets);
                 (Event::Memory(snapshot), problems)
+            }
+            Page::Battery => {
+                let Some(&figures) = self.app.battery() else {
+                    return;
+                };
+                let (snapshot, problems) = self.pages.battery(figures, self.app.fan().copied());
+                (Event::Battery(snapshot), problems)
+            }
+            Page::Network => {
+                let reading =
+                    network_reading(self.nm_active, self.nm_info.as_ref(), self.app.network());
+                let (snapshot, work, problems) = self.pages.network(
+                    now,
+                    self.nm_info.clone(),
+                    reading,
+                    self.app.config.network.public_ip,
+                );
+                if work.need_ping {
+                    self.worker
+                        .request_ping(work.generation, self.app.config.network.ping_host.clone());
+                }
+                if work.need_public_ip {
+                    self.worker.request_public_ip(work.generation);
+                }
+                (Event::Network(snapshot), problems)
             }
         };
         for (what, error) in problems {
@@ -620,5 +825,126 @@ async fn update<T: ksni::Tray>(
 async fn shut_down<T>(handle: &Handle<T>, what: &str) {
     if let Err(error) = bounded(what, CALL_TIMEOUT, handle.shutdown()).await {
         eprintln!("statsbard: {error}");
+    }
+}
+
+fn network_identity_changed(
+    last_primary: Option<&str>,
+    last_interface: Option<&str>,
+    next_primary: Option<&str>,
+    next_interface: Option<&str>,
+) -> bool {
+    next_primary != last_primary || next_interface != last_interface
+}
+
+fn network_reading(
+    nm_active: bool,
+    nm_info: Option<&NetworkInfo>,
+    status: Option<&NetworkStatus>,
+) -> Reading {
+    if !nm_active {
+        return status.map_or_else(Reading::default, |s| s.reading);
+    }
+    let Some(info) = nm_info else {
+        return Reading::default();
+    };
+    status
+        .filter(|s| s.interface.as_deref() == Some(info.interface.as_str()))
+        .map_or_else(Reading::default, |s| s.reading)
+}
+
+#[cfg(test)]
+mod tests {
+    use statsbar_core::network::{ConnectionKind, NetworkInfo};
+    use statsbar_core::throughput::Reading;
+
+    use super::{network_identity_changed, network_reading};
+    use crate::app::NetworkStatus;
+
+    fn info_for(interface: &str) -> NetworkInfo {
+        NetworkInfo {
+            interface: interface.to_owned(),
+            kind: ConnectionKind::Wifi,
+            mac: None,
+            ipv4: Some("192.0.2.10".to_owned()),
+            ipv6: None,
+            gateway: None,
+            dns: vec![],
+            wifi: None,
+        }
+    }
+
+    #[test]
+    fn network_reading_drops_stale_rates_when_nm_is_disconnected_or_switched() {
+        let stale = NetworkStatus {
+            interface: Some("wlo1".to_owned()),
+            reading: Reading {
+                download_total: 4096,
+                upload_total: 1024,
+                download_rate: 512.0,
+                upload_rate: 128.0,
+            },
+        };
+
+        // NM active and disconnected: must never publish stale wlo1 rates.
+        assert_eq!(
+            network_reading(true, None, Some(&stale)),
+            Reading::default()
+        );
+
+        // NM active on a different interface than last app sample: must publish default.
+        assert_eq!(
+            network_reading(true, Some(&info_for("enp0s25")), Some(&stale)),
+            Reading::default()
+        );
+
+        // NM active on matching interface: publishes current reading.
+        assert_eq!(
+            network_reading(true, Some(&info_for("wlo1")), Some(&stale)),
+            stale.reading
+        );
+
+        // /proc/net/route fallback (!nm_active): publishes app network reading (or default).
+        assert_eq!(network_reading(false, None, Some(&stale)), stale.reading);
+        assert_eq!(network_reading(false, None, None), Reading::default());
+    }
+
+    #[test]
+    fn network_identity_changed_detects_same_interface_primary_switch() {
+        let primary_a = Some("/org/freedesktop/NetworkManager/ActiveConnection/2");
+        let primary_b = Some("/org/freedesktop/NetworkManager/ActiveConnection/4");
+
+        // 1 s DHCP/signal refresh on same PrimaryConnection and interface does not invalidate.
+        assert!(!network_identity_changed(
+            primary_a,
+            Some("wlo1"),
+            primary_a,
+            Some("wlo1")
+        ));
+
+        // Same interface (wlo1), different PrimaryConnection (SSID switch): invalidates.
+        assert!(network_identity_changed(
+            primary_a,
+            Some("wlo1"),
+            primary_b,
+            Some("wlo1")
+        ));
+
+        // Same PrimaryConnection, different interface: invalidates.
+        assert!(network_identity_changed(
+            primary_a,
+            Some("wlo1"),
+            primary_a,
+            Some("enp0s25")
+        ));
+
+        // Disconnect and reconnect.
+        assert!(network_identity_changed(
+            primary_a,
+            Some("wlo1"),
+            None,
+            None
+        ));
+        assert!(!network_identity_changed(None, None, None, None));
     }
 }

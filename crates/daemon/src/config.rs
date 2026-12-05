@@ -12,10 +12,29 @@ use statsbar_core::schedule::ReaderId;
 
 use crate::fsutil::{read_to_string_capped, write_atomically};
 
+pub const DEFAULT_PING_HOST: &str = "1.1.1.1";
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub items: Items,
+    pub network: NetworkConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct NetworkConfig {
+    pub public_ip: bool,
+    pub ping_host: String,
+}
+
+impl Default for NetworkConfig {
+    fn default() -> NetworkConfig {
+        NetworkConfig {
+            public_ip: true,
+            ping_host: DEFAULT_PING_HOST.to_owned(),
+        }
+    }
 }
 
 /// Which tray items are shown. The hub is always shown, so it has no key.

@@ -22,7 +22,7 @@ use statsbard::ipc::{Options, Server};
 
 /// Generous for a local socket; it only has to tell "slow" from "hung".
 const LIMIT: Duration = Duration::from_secs(5);
-const HELLO: &[u8] = b"{\"protocol\":1}\n";
+const HELLO: &[u8] = b"{\"protocol\":2}\n";
 /// Low enough that filling every free descriptor below it is quick.
 const FILE_LIMIT: u64 = 256;
 
