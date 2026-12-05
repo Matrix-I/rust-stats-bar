@@ -1,6 +1,6 @@
-//! The window: a CPU | Memory | Battery | Network switcher, the four pages, a Refresh footer,
-//! and an error page with Retry while the daemon cannot be reached. One window per session: a
-//! second launch only brings it forward on the page it names.
+//! The window: a CPU | Memory | Battery | Network | GPU switcher, the five pages, a Refresh
+//! footer, and an error page with Retry while the daemon cannot be reached. One window per
+//! session: a second launch only brings it forward on the page it names.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
@@ -10,17 +10,20 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{Align, Box as GtkBox, Label, Orientation, gio, glib};
-use statsbar_core::ipc::{BatteryPage, CpuPage, Event, MemoryPage, NetworkPage, Page, Request};
+use statsbar_core::ipc::{
+    BatteryPage, CpuPage, Event, GpuPage, MemoryPage, NetworkPage, Page, Request,
+};
 
 use crate::cli;
 use crate::link::{Incoming, Link, LinkError, socket_path};
 use crate::quit::quit;
 use crate::view::{
-    QuitTarget, ThroughputHistory, battery_view, cpu_view, memory_view, network_view,
+    GpuHistory, QuitTarget, ThroughputHistory, battery_view, cpu_view, gpu_view, memory_view,
+    network_view,
 };
 use crate::widgets::{
-    BarWidget, CoresWidget, ProcessesWidget, RingWidget, RowsWidget, SparklineWidget, section,
-    tone_css,
+    BarWidget, CoresWidget, HistoryChartWidget, ProcessesWidget, RingWidget, RowsWidget,
+    SparklineWidget, section, tone_css,
 };
 
 /// The D-Bus name GTK uses to find a running panel; a second launch hands it its arguments.
@@ -440,6 +443,72 @@ impl NetworkWidgets {
     }
 }
 
+struct GpuWidgets {
+    stack: gtk::Stack,
+    subtitle: Label,
+    scope: Label,
+    rings: [RingWidget; 3],
+    chart: HistoryChartWidget,
+    details: RowsWidget,
+    history: RefCell<GpuHistory>,
+}
+
+impl GpuWidgets {
+    fn new() -> GpuWidgets {
+        let content = page_box();
+        let subtitle = subtitle_label();
+        let rings = [RingWidget::new(), RingWidget::new(), RingWidget::new()];
+        let ring_row = GtkBox::new(Orientation::Horizontal, 16);
+        ring_row.set_halign(Align::Center);
+        for ring in &rings {
+            ring_row.append(&ring.root);
+        }
+        let scope = Label::builder().halign(Align::Center).build();
+        scope.add_css_class("caption");
+        scope.add_css_class("dim-label");
+        let chart = HistoryChartWidget::new("100%");
+        let details = RowsWidget::new();
+        content.append(&subtitle);
+        content.append(&ring_row);
+        content.append(&scope);
+        content.append(&section("Render History"));
+        content.append(&chart.root);
+        content.append(&section("Details"));
+        content.append(&details.root);
+        GpuWidgets {
+            stack: waiting_stack(&content),
+            subtitle,
+            scope,
+            rings,
+            chart,
+            details,
+            history: RefCell::new(GpuHistory::new()),
+        }
+    }
+
+    fn show(&self, page: &GpuPage) {
+        let view = gpu_view(page);
+        self.subtitle.set_visible(view.subtitle.is_some());
+        self.subtitle
+            .set_label(view.subtitle.as_deref().unwrap_or(""));
+        self.scope.set_label(view.scope_note);
+        for (widget, ring) in self.rings.iter().zip(&view.rings) {
+            widget.show(ring);
+        }
+        if let Some(usage) = page.usage {
+            self.history.borrow_mut().push(usage.render_percent);
+        }
+        self.chart.show(self.history.borrow().usage());
+        self.details.show(&view.details);
+        self.stack.set_visible_child_name("content");
+    }
+
+    fn clear_history(&self) {
+        self.history.borrow_mut().clear();
+        self.chart.show(self.history.borrow().usage());
+    }
+}
+
 struct Panel {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
@@ -453,6 +522,7 @@ struct Panel {
     memory: MemoryWidgets,
     battery: BatteryWidgets,
     network: NetworkWidgets,
+    gpu: GpuWidgets,
     link: RefCell<Option<Link>>,
     /// Raised by each connection attempt, so the events of an older one are ignored.
     generation: Cell<u64>,
@@ -474,6 +544,7 @@ impl Panel {
             let memory = MemoryWidgets::new(on_quit);
             let battery = BatteryWidgets::new();
             let network = NetworkWidgets::new();
+            let gpu = GpuWidgets::new();
             let pages = adw::ViewStack::new();
             pages.add_titled_with_icon(
                 &scrolled(&cpu.stack),
@@ -498,6 +569,12 @@ impl Panel {
                 Some(page_name(Page::Network)),
                 "Network",
                 "network-transmit-receive-symbolic",
+            );
+            pages.add_titled_with_icon(
+                &scrolled(&gpu.stack),
+                Some(page_name(Page::Gpu)),
+                "GPU",
+                "video-display-symbolic",
             );
             let retry = gtk::Button::builder()
                 .label("Retry")
@@ -574,6 +651,7 @@ impl Panel {
                 memory,
                 battery,
                 network,
+                gpu,
                 link: RefCell::new(None),
                 generation: Cell::new(0),
                 connecting: Cell::new(false),
@@ -653,8 +731,7 @@ impl Panel {
                     Event::Memory(page) => panel.memory.show(&page),
                     Event::Battery(page) => panel.battery.show(&page),
                     Event::Network(page) => panel.network.show(&page),
-                    // Full GPU widgets land in Task 6.
-                    Event::Gpu(_) => {}
+                    Event::Gpu(page) => panel.gpu.show(&page),
                     // The reader turns an error line into `Closed`.
                     Event::Error { .. } => {}
                 }
@@ -682,6 +759,7 @@ impl Panel {
         // Dropping the link closes the socket and ends its reader thread.
         self.link.replace(None);
         self.network.clear_history();
+        self.gpu.clear_history();
         self.refresh.set_sensitive(false);
         self.status.set_description(Some(message));
         self.root.set_visible_child_name("error");

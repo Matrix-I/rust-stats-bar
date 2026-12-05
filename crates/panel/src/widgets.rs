@@ -7,10 +7,11 @@ use std::rc::Rc;
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, DrawingArea, Label, Orientation, cairo, gdk};
 use statsbar_core::format::fmt_rate;
+use statsbar_core::history::UsageHistory;
 
 use crate::view::{
-    Core, ProcessRow, QuitTarget, Ring, Row, Segment, THROUGHPUT_HISTORY_CAPACITY,
-    ThroughputHistory, Tone,
+    Core, GPU_HISTORY_CAPACITY, ProcessRow, QuitTarget, Ring, Row, Segment,
+    THROUGHPUT_HISTORY_CAPACITY, ThroughputHistory, Tone,
 };
 
 const RING_SIZE: i32 = 86;
@@ -365,6 +366,96 @@ impl SparklineWidget {
         data.samples.extend(history.samples());
         data.scale_max = scale_max;
         drop(data);
+        self.area.queue_draw();
+    }
+}
+
+/// A 60-sample 0–100% utilisation history chart backed by [`UsageHistory`].
+pub struct HistoryChartWidget {
+    pub root: GtkBox,
+    area: DrawingArea,
+    data: Rc<RefCell<UsageHistory>>,
+}
+
+impl HistoryChartWidget {
+    pub fn new(caption: &str) -> HistoryChartWidget {
+        let data = Rc::new(RefCell::new(UsageHistory::new(GPU_HISTORY_CAPACITY)));
+        let scale = Label::builder().label(caption).xalign(1.0).build();
+        scale.add_css_class("caption");
+        scale.add_css_class("numeric");
+        scale.add_css_class("dim-label");
+        let area = DrawingArea::builder()
+            .content_height(SPARKLINE_HEIGHT)
+            .hexpand(true)
+            .build();
+        let drawn = Rc::clone(&data);
+        area.set_draw_func(move |area, context, width, height| {
+            let (width, height) = (f64::from(width), f64::from(height));
+            if width <= 0.0 || height <= 0.0 {
+                return;
+            }
+            let foreground = area.color();
+            context.set_source_color(&foreground.with_alpha(TRACK_ALPHA));
+            context.rectangle(0.0, 0.0, width, height);
+            let _ = context.fill();
+
+            context.set_line_width(1.0);
+            context.set_source_color(&foreground.with_alpha(SPARKLINE_MIDLINE_ALPHA));
+            context.move_to(0.0, height / 2.0);
+            context.line_to(width, height / 2.0);
+            let _ = context.stroke();
+
+            let history = drawn.borrow();
+            let pad = SPARKLINE_LINE_WIDTH;
+            let usable = (height - 2.0 * pad).max(1.0);
+            let points: Vec<(f64, f64)> = history
+                .plot_points(width, usable, 100.0)
+                .into_iter()
+                .map(|(x, y)| (x, y + pad))
+                .collect();
+            if points.is_empty() {
+                return;
+            }
+            if points.len() == 1 {
+                let (x, y) = points[0];
+                context.set_source_color(&rgba(Tone::User, foreground));
+                context.arc((x - pad).max(pad), y, 2.0, 0.0, std::f64::consts::TAU);
+                let _ = context.fill();
+                return;
+            }
+
+            context.move_to(points[0].0, height);
+            for &(x, y) in &points {
+                context.line_to(x, y);
+            }
+            context.line_to(points[points.len() - 1].0, height);
+            context.close_path();
+            context
+                .set_source_color(&rgba(Tone::User, foreground).with_alpha(SPARKLINE_FILL_ALPHA));
+            let _ = context.fill();
+
+            context.set_line_width(SPARKLINE_LINE_WIDTH);
+            context.set_line_join(cairo::LineJoin::Round);
+            context.set_line_cap(cairo::LineCap::Round);
+            context.set_source_color(&rgba(Tone::User, foreground));
+            for (index, &(x, y)) in points.iter().enumerate() {
+                if index == 0 {
+                    context.move_to(x, y);
+                } else {
+                    context.line_to(x, y);
+                }
+            }
+            let _ = context.stroke();
+        });
+
+        let root = GtkBox::new(Orientation::Vertical, 4);
+        root.append(&scale);
+        root.append(&area);
+        HistoryChartWidget { root, area, data }
+    }
+
+    pub fn show(&self, history: &UsageHistory) {
+        *self.data.borrow_mut() = history.clone();
         self.area.queue_draw();
     }
 }

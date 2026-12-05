@@ -1104,3 +1104,17 @@ fn gpu_history_bounds_to_60_samples_and_clears() {
     history.clear();
     assert!(history.usage().is_empty());
 }
+
+#[test]
+fn gpu_history_plot_points_anchor_newest_sample_at_right_edge() {
+    let mut history = GpuHistory::new();
+    history.push(0.0);
+    history.push(50.0);
+    history.push(100.0);
+    let points = history.usage().plot_points(118.0, 56.0, 100.0);
+    assert_eq!(points.len(), 3);
+    assert!((points[2].0 - 118.0).abs() < 1e-6);
+    assert!((points[2].1 - 0.0).abs() < 1e-6);
+    assert!((points[1].1 - 28.0).abs() < 1e-6);
+    assert!((points[0].1 - 56.0).abs() < 1e-6);
+}
