@@ -62,20 +62,62 @@ impl NetworkWatch {
     }
 
     pub async fn read(&self, connection: &zbus::Connection) -> Option<NetworkInfo> {
-        let fut = async { self.read_inner(connection).await };
-        let timeout = async {
-            Timer::after(READ_TIMEOUT).await;
-            None
-        };
-        future::or(fut, timeout).await
+        self.read_state(connection).await.1
     }
 
-    async fn read_inner(&self, connection: &zbus::Connection) -> Option<NetworkInfo> {
-        let primary: OwnedObjectPath = self.proxy.get_property("PrimaryConnection").await.ok()?;
+    pub async fn read_with_timeout(
+        &self,
+        connection: &zbus::Connection,
+        timeout: Duration,
+    ) -> Option<NetworkInfo> {
+        self.read_state_with_timeout(connection, timeout).await.1
+    }
+
+    pub async fn read_state(
+        &self,
+        connection: &zbus::Connection,
+    ) -> (Option<String>, Option<NetworkInfo>) {
+        self.read_state_with_timeout(connection, READ_TIMEOUT).await
+    }
+
+    async fn read_state_with_timeout(
+        &self,
+        connection: &zbus::Connection,
+        timeout: Duration,
+    ) -> (Option<String>, Option<NetworkInfo>) {
+        let fut = async { self.read_inner(connection).await };
+        let timed_out = async {
+            Timer::after(timeout).await;
+            (None, None)
+        };
+        future::or(fut, timed_out).await
+    }
+
+    async fn read_inner(
+        &self,
+        connection: &zbus::Connection,
+    ) -> (Option<String>, Option<NetworkInfo>) {
+        let Ok(primary) = self
+            .proxy
+            .get_property::<OwnedObjectPath>("PrimaryConnection")
+            .await
+        else {
+            return (None, None);
+        };
         if primary.as_str() == "/" || primary.as_str().is_empty() {
-            return None;
+            return (None, None);
         }
-        let active = proxy_uncached(connection, self.destination, primary.as_str(), ACTIVE_IFACE)
+        let primary_path = primary.as_str().to_owned();
+        let info = self.read_active(connection, &primary_path).await;
+        (Some(primary_path), info)
+    }
+
+    async fn read_active(
+        &self,
+        connection: &zbus::Connection,
+        primary_path: &str,
+    ) -> Option<NetworkInfo> {
+        let active = proxy_uncached(connection, self.destination, primary_path, ACTIVE_IFACE)
             .await
             .ok()?;
         let devices: Vec<OwnedObjectPath> = active.get_property("Devices").await.ok()?;

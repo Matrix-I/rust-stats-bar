@@ -230,14 +230,14 @@ POWER_SUPPLY_NAME=BAT0
 POWER_SUPPLY_TECHNOLOGY=Li-poly
 POWER_SUPPLY_MODEL_NAME=DELL C5GV285
 POWER_SUPPLY_MANUFACTURER=SMP
-POWER_SUPPLY_SERIAL_NUMBER=1305
+POWER_SUPPLY_SERIAL_NUMBER=0000
 ";
     assert_eq!(
         parse_uevent_identity(text),
         BatteryIdentity {
             manufacturer: Some("SMP".to_owned()),
             model: Some("DELL C5GV285".to_owned()),
-            serial: Some("1305".to_owned()),
+            serial: Some("0000".to_owned()),
             technology: Some("Li-poly".to_owned()),
         }
     );

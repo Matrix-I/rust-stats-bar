@@ -127,18 +127,18 @@ fn nm_raw_builds_wifi_wired_ipv6_only_empty_v4_gw_and_rejects_bad_interface() {
     let wifi = NmRaw {
         interface: "wlo1".to_owned(),
         device_type: 2,
-        hw_address: Some("5C:80:B6:E0:D2:0B".to_owned()),
-        ipv4_addresses: vec!["192.168.100.169".to_owned()],
-        ipv4_gateway: Some("192.168.100.1".to_owned()),
-        ipv4_dns: vec!["192.168.100.1".to_owned()],
+        hw_address: Some("02:00:00:00:00:01".to_owned()),
+        ipv4_addresses: vec!["192.0.2.10".to_owned()],
+        ipv4_gateway: Some("192.0.2.1".to_owned()),
+        ipv4_dns: vec!["192.0.2.1".to_owned()],
         ipv6_addresses: vec![
             "fe80::21c3:325f:8bc9:3a85".to_owned(),
-            "2405:4802:9133:50a0::4".to_owned(),
+            "2001:db8::4".to_owned(),
         ],
         ipv6_gateway: Some("fe80::1".to_owned()),
-        ipv6_dns: vec!["fd00:db80::1".to_owned()],
+        ipv6_dns: vec!["2001:db8::53".to_owned()],
         wifi: Some(NmWifiRaw {
-            ssid: b"Mia".to_vec(),
+            ssid: b"TestNet".to_vec(),
             frequency_mhz: Some(5240),
             strength_percent: Some(72),
             bitrate_kbps: Some(1_733_300),
@@ -146,14 +146,14 @@ fn nm_raw_builds_wifi_wired_ipv6_only_empty_v4_gw_and_rejects_bad_interface() {
     };
     let info = NetworkInfo::from_nm(&wifi).expect("wifi info");
     assert_eq!(info.kind, ConnectionKind::Wifi);
-    assert_eq!(info.ipv4.as_deref(), Some("192.168.100.169"));
-    assert_eq!(info.ipv6.as_deref(), Some("2405:4802:9133:50a0::4"));
-    assert_eq!(info.gateway.as_deref(), Some("192.168.100.1"));
-    assert_eq!(info.dns, vec!["192.168.100.1", "fd00:db80::1"]);
+    assert_eq!(info.ipv4.as_deref(), Some("192.0.2.10"));
+    assert_eq!(info.ipv6.as_deref(), Some("2001:db8::4"));
+    assert_eq!(info.gateway.as_deref(), Some("192.0.2.1"));
+    assert_eq!(info.dns, vec!["192.0.2.1", "2001:db8::53"]);
     assert_eq!(
         info.wifi,
         Some(WifiInfo {
-            ssid: "Mia".to_owned(),
+            ssid: "TestNet".to_owned(),
             signal_percent: Some(72),
             signal_dbm: None,
             frequency_mhz: Some(5240),

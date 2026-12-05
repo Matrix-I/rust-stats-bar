@@ -403,7 +403,7 @@ fn network_page_enriches_wifi_throttles_caches_guards_generation_and_handles_dis
         gateway: Some("192.168.1.1".to_owned()),
         dns: vec![],
         wifi: Some(WifiInfo {
-            ssid: "Mia".to_owned(),
+            ssid: "TestNet".to_owned(),
             signal_percent: Some(72),
             signal_dbm: None,
             frequency_mhz: Some(5240),
@@ -495,4 +495,64 @@ fn network_page_enriches_wifi_throttles_caches_guards_generation_and_handles_dis
             jitter_ms: 0.0
         })
     ));
+}
+
+#[test]
+fn pre_dhcp_connection_defers_ping_and_public_ip_until_address_arrives() {
+    use statsbar_core::network::{ConnectionKind, NetworkInfo, WifiInfo};
+    use statsbar_core::throughput::Reading;
+    use statsbard::pages::{Pages, System};
+
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pages-network-pre-dhcp");
+    let _ = std::fs::remove_dir_all(&root);
+    let mut pages = Pages::new(
+        &root,
+        System {
+            own_uid: 1000,
+            page_size: 4096,
+            ticks_per_second: 100,
+        },
+    );
+
+    let mut info = NetworkInfo {
+        interface: "wlo1".to_owned(),
+        kind: ConnectionKind::Wifi,
+        mac: None,
+        ipv4: None,
+        ipv6: None,
+        gateway: None,
+        dns: vec![],
+        wifi: Some(WifiInfo {
+            ssid: "TestNet".to_owned(),
+            signal_percent: Some(72),
+            signal_dbm: None,
+            frequency_mhz: Some(5240),
+            band: None,
+            channel: None,
+            bitrate_mbps: None,
+        }),
+    };
+    let reading = Reading::default();
+
+    // Activating link without IPv4 or IPv6 must not probe ping or burn public IP cooldown.
+    let (_page, work, problems) = pages.network(1_000_000_000, Some(info.clone()), reading, true);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(!work.need_ping);
+    assert!(!work.need_public_ip);
+
+    // Next tick (100 ms later) once DHCP assigns IPv4: both probes become due immediately.
+    info.ipv4 = Some("192.0.2.10".to_owned());
+    let (_page, work, problems) = pages.network(1_100_000_000, Some(info.clone()), reading, true);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(work.need_ping);
+    assert!(work.need_public_ip);
+
+    // IPv6-only address also triggers both on a fresh interface change.
+    pages.on_interface_changed();
+    info.ipv4 = None;
+    info.ipv6 = Some("2001:db8::4".to_owned());
+    let (_page, work, problems) = pages.network(1_200_000_000, Some(info), reading, true);
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(work.need_ping);
+    assert!(work.need_public_ip);
 }

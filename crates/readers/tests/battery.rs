@@ -121,7 +121,7 @@ fn battery_details_reads_identity_ucsi_missing_and_malformed() {
     let tree = support::Tree::new("battery-details");
     tree.write(
         "sys/class/power_supply/BAT0/uevent",
-        "POWER_SUPPLY_MANUFACTURER=SMP\nPOWER_SUPPLY_MODEL_NAME=DELL C5GV285\nPOWER_SUPPLY_SERIAL_NUMBER=1305\nPOWER_SUPPLY_TECHNOLOGY=Li-poly\n",
+        "POWER_SUPPLY_MANUFACTURER=SMP\nPOWER_SUPPLY_MODEL_NAME=DELL C5GV285\nPOWER_SUPPLY_SERIAL_NUMBER=0000\nPOWER_SUPPLY_TECHNOLOGY=Li-poly\n",
     );
     tree.write(
         "sys/class/power_supply/ucsi-source-psy-USBC000:001/uevent",
@@ -133,7 +133,7 @@ fn battery_details_reads_identity_ucsi_missing_and_malformed() {
     assert!(problems.is_empty(), "unexpected problems: {problems:?}");
     assert_eq!(identity.manufacturer.as_deref(), Some("SMP"));
     assert_eq!(identity.model.as_deref(), Some("DELL C5GV285"));
-    assert_eq!(identity.serial.as_deref(), Some("1305"));
+    assert_eq!(identity.serial.as_deref(), Some("0000"));
     assert_eq!(identity.technology.as_deref(), Some("Li-poly"));
     assert_eq!(adapter.as_ref().and_then(|a| a.max_watts), Some(60.0));
     assert_eq!(

@@ -263,19 +263,23 @@ impl Pages {
                     Err(error) => problems.push(("wireless signal", error)),
                 }
             }
-            let ping_due = state
-                .ping_requested_at
-                .is_none_or(|at| now_nanos.saturating_sub(at) >= PING_INTERVAL_NANOS);
-            if ping_due {
-                state.ping_requested_at = Some(now_nanos);
-                work.need_ping = true;
-            }
-            if public_ip_enabled {
-                let ip_due = state
-                    .public_ip_fetched_at
-                    .is_none_or(|at| now_nanos.saturating_sub(at) >= PUBLIC_IP_TTL_NANOS);
-                if ip_due {
-                    work.need_public_ip = true;
+            // Wait for DHCP/SLAAC before probing ping or public IP so an Activating link does
+            // not fail immediately and trigger the 10-minute public-IP cooldown.
+            if info.ipv4.is_some() || info.ipv6.is_some() {
+                let ping_due = state
+                    .ping_requested_at
+                    .is_none_or(|at| now_nanos.saturating_sub(at) >= PING_INTERVAL_NANOS);
+                if ping_due {
+                    state.ping_requested_at = Some(now_nanos);
+                    work.need_ping = true;
+                }
+                if public_ip_enabled {
+                    let ip_due = state
+                        .public_ip_fetched_at
+                        .is_none_or(|at| now_nanos.saturating_sub(at) >= PUBLIC_IP_TTL_NANOS);
+                    if ip_due {
+                        work.need_public_ip = true;
+                    }
                 }
             }
         }
