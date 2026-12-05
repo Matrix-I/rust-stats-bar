@@ -329,8 +329,8 @@ impl Session {
             events: BufReader::new(stream.try_clone().expect("clone")),
             stream,
         };
-        assert_eq!(panel.line(), "{\"protocol\":1}\n");
-        panel.send("{\"protocol\":1}\n");
+        assert_eq!(panel.line(), "{\"protocol\":2}\n");
+        panel.send("{\"protocol\":2}\n");
         panel
     }
 }

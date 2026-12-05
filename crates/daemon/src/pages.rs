@@ -185,6 +185,7 @@ impl Pages {
         match page {
             Page::Cpu => self.cpu = None,
             Page::Memory => self.memory = None,
+            Page::Battery | Page::Network => {}
         }
     }
 }

@@ -210,13 +210,15 @@ struct Daemon {
     server: Server,
     pages: Pages,
     /// Each page as last published, indexed by `page_slot`, for a watcher that joins later.
-    published: [Option<Event>; 2],
+    published: [Option<Event>; 4],
 }
 
 fn page_slot(page: Page) -> usize {
     match page {
         Page::Cpu => 0,
         Page::Memory => 1,
+        Page::Battery => 2,
+        Page::Network => 3,
     }
 }
 
@@ -461,6 +463,7 @@ impl Daemon {
                 let (snapshot, problems) = self.pages.memory(now, buckets);
                 (Event::Memory(snapshot), problems)
             }
+            Page::Battery | Page::Network => return,
         };
         for (what, error) in problems {
             eprintln!("statsbard: reading {what} for the {page:?} page failed: {error}");

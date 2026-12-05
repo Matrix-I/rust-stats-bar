@@ -20,7 +20,7 @@ use statsbard::ipc::{
 
 /// Generous for a local socket; it only has to tell "slow" from "hung".
 const LIMIT: Duration = Duration::from_secs(5);
-const HELLO: &str = "{\"protocol\":1}\n";
+const HELLO: &str = "{\"protocol\":2}\n";
 const WATCH_CPU: &str = "{\"type\":\"subscribe\",\"page\":\"cpu\"}\n";
 const WATCH_MEMORY: &str = "{\"type\":\"subscribe\",\"page\":\"memory\"}\n";
 
@@ -411,7 +411,7 @@ fn another_protocol_version_is_refused() {
             serde_json::from_str::<Hello>(&first).expect("a hello"),
             Hello::current()
         );
-        client.send("{\"protocol\":2}\n").await;
+        client.send("{\"protocol\":99}\n").await;
         client
             .refused(&mut server, ErrorReason::VersionMismatch)
             .await;

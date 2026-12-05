@@ -13,7 +13,7 @@ use statsbar_panel::link::{Closed, Incoming, Link, LinkError, MAX_EVENT_BYTES, s
 
 /// Only fails a hung test; nothing waits for it to pass.
 const LIMIT: Duration = Duration::from_secs(10);
-const HELLO: &str = "{\"protocol\":1}\n";
+const HELLO: &str = "{\"protocol\":2}\n";
 
 struct Dir(PathBuf);
 
@@ -162,10 +162,10 @@ fn an_error_line_closes_with_its_reason() {
 #[test]
 fn another_protocol_version_is_refused() {
     let dir = Dir::new("version");
-    let _daemon = daemon(&dir, "{\"protocol\":2}\n".to_owned(), Then::Close);
+    let _daemon = daemon(&dir, "{\"protocol\":99}\n".to_owned(), Then::Close);
     assert!(matches!(
         Link::connect(&dir.socket(), LIMIT),
-        Err(LinkError::VersionMismatch { daemon: 2 })
+        Err(LinkError::VersionMismatch { daemon: 99 })
     ));
 }
 

@@ -6,11 +6,15 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::battery::{AdapterInfo, BatteryFigures, BatteryIdentity};
 use crate::cpu::CpuLoad;
+use crate::fan::FanSpeed;
 use crate::memory::{MemoryBuckets, Pressure};
+use crate::network::{NetworkInfo, PingStats, PublicIp};
 use crate::system::Thermal;
+use crate::throughput::Reading;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -30,6 +34,8 @@ impl Hello {
 pub enum Page {
     Cpu,
     Memory,
+    Battery,
+    Network,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,6 +55,8 @@ pub enum Request {
 pub enum Event {
     Cpu(CpuPage),
     Memory(MemoryPage),
+    Battery(BatteryPage),
+    Network(NetworkPage),
     /// The last line before the daemon closes a connection for a protocol reason. A connection
     /// it drops for its uid, a stalled reader or a failed write gets none.
     Error {
@@ -116,4 +124,22 @@ pub struct MemoryPage {
     pub pressure: Option<Pressure>,
     /// `None` until the first ranking.
     pub processes: Option<Vec<MemoryProcess>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatteryPage {
+    pub figures: BatteryFigures,
+    pub identity: BatteryIdentity,
+    pub adapter: Option<AdapterInfo>,
+    pub fan: Option<FanSpeed>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkPage {
+    /// `None` when disconnected or NetworkManager is unavailable.
+    pub info: Option<NetworkInfo>,
+    pub throughput: Reading,
+    pub ping: Option<PingStats>,
+    pub public_ip: Option<PublicIp>,
+    pub public_ip_enabled: bool,
 }

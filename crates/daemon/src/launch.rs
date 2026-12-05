@@ -80,5 +80,7 @@ fn page_arg(page: Page) -> &'static str {
     match page {
         Page::Cpu => "cpu",
         Page::Memory => "memory",
+        Page::Battery => "battery",
+        Page::Network => "network",
     }
 }

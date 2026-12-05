@@ -34,6 +34,8 @@ pub fn reader_of(page: Page) -> ReaderId {
     match page {
         Page::Cpu => ReaderId::Cpu,
         Page::Memory => ReaderId::Memory,
+        Page::Battery => ReaderId::Battery,
+        Page::Network => ReaderId::Network,
     }
 }
 
