@@ -23,19 +23,20 @@ fn the_page_comes_from_the_flag_and_defaults_to_cpu() {
         page_from_args(&args(&["--page", "network"])),
         Ok(Page::Network)
     );
+    assert_eq!(page_from_args(&args(&["--page", "gpu"])), Ok(Page::Gpu));
 }
 
 #[test]
 fn anything_else_is_a_usage_error() {
     for bad in [
         &["--page"][..],
-        &["--page", "gpu"],
+        &["--page", "unknown"],
         &["memory"],
         &["--page", "cpu", "x"],
     ] {
         let err = page_from_args(&args(bad)).unwrap_err();
         assert!(
-            err.contains("cpu|memory|battery|network"),
+            err.contains("cpu|memory|battery|network|gpu"),
             "{bad:?} gave {err:?}"
         );
     }

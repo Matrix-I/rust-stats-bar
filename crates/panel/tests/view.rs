@@ -5,8 +5,9 @@ use statsbar_core::battery::{
 };
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::fan::FanSpeed;
+use statsbar_core::gpu::EngineUsage;
 use statsbar_core::ipc::{
-    BatteryPage, CpuPage, CpuProcess, MemoryPage, MemoryProcess, NetworkPage, ProcessInfo,
+    BatteryPage, CpuPage, CpuProcess, GpuPage, MemoryPage, MemoryProcess, NetworkPage, ProcessInfo,
 };
 use statsbar_core::memory::{MemoryBuckets, Pressure};
 use statsbar_core::network::{
@@ -15,9 +16,9 @@ use statsbar_core::network::{
 use statsbar_core::system::Thermal;
 use statsbar_core::throughput::Reading;
 use statsbar_panel::view::{
-    MISSING, QuitTarget, Segment, THROUGHPUT_HISTORY_CAPACITY, ThroughputHistory, Tone,
-    battery_view, country_flag, cpu_view, memory_view, network_view, pressure_tone,
-    temperature_tone, thermal_tone, usage_tone,
+    GPU_HISTORY_CAPACITY, GpuHistory, MISSING, QuitTarget, Row, Segment,
+    THROUGHPUT_HISTORY_CAPACITY, ThroughputHistory, Tone, battery_view, country_flag, cpu_view,
+    gpu_view, memory_view, network_view, pressure_tone, temperature_tone, thermal_tone, usage_tone,
 };
 
 const GIB: u64 = 1 << 30;
@@ -952,4 +953,154 @@ fn network_wifi_signal_and_band_fallbacks() {
             ("Band", "6 GHz"),
         ]
     );
+}
+
+#[test]
+fn gpu_view_formats_three_rings_tones_details_and_scope_note() {
+    let page = GpuPage {
+        model: Some("WhiskeyLake-U GT2 [UHD Graphics 620]".to_owned()),
+        usage: Some(EngineUsage {
+            render_percent: 24.4,
+            video_percent: 72.0,
+            copy_percent: 93.6,
+        }),
+        frequency_mhz: Some(950),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: Some(1100),
+        memory_bytes: 136_704 * 1024,
+    };
+    let view = gpu_view(&page);
+    assert_eq!(
+        view.subtitle.as_deref(),
+        Some("WhiskeyLake-U GT2 [UHD Graphics 620]")
+    );
+    assert_eq!(view.scope_note, "Your processes only");
+    assert_eq!(view.rings[0].caption, "Render");
+    assert_eq!(view.rings[0].center, "24%");
+    assert_eq!(view.rings[0].center_tone, None);
+    assert_eq!(view.rings[0].segments[0].tone, Tone::User);
+    assert_eq!(view.rings[1].caption, "Video");
+    assert_eq!(view.rings[1].center, "72%");
+    assert_eq!(view.rings[1].center_tone, Some(Tone::Warning));
+    assert_eq!(view.rings[1].segments[0].tone, Tone::Warning);
+    assert_eq!(view.rings[2].caption, "Copy");
+    assert_eq!(view.rings[2].center, "94%");
+    assert_eq!(view.rings[2].center_tone, Some(Tone::Bad));
+    assert_eq!(view.rings[2].segments[0].tone, Tone::Bad);
+    assert_eq!(
+        view.details,
+        vec![
+            Row {
+                label: "Frequency",
+                value: "950 MHz".to_owned(),
+                dot: None,
+            },
+            Row {
+                label: "Range",
+                value: "300 – 1100 MHz".to_owned(),
+                dot: None,
+            },
+            Row {
+                label: "Mapped memory",
+                value: "140.0 MB".to_owned(),
+                dot: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn gpu_view_before_second_sample_and_missing_sysfs_shows_dashes() {
+    let page = GpuPage {
+        model: None,
+        usage: None,
+        frequency_mhz: None,
+        min_frequency_mhz: None,
+        max_frequency_mhz: None,
+        memory_bytes: 0,
+    };
+    let view = gpu_view(&page);
+    assert_eq!(view.subtitle, None);
+    for ring in &view.rings {
+        assert_eq!(ring.center, MISSING);
+        assert_eq!(ring.center_tone, Some(Tone::Dim));
+        assert!(ring.segments.is_empty());
+    }
+    assert_eq!(view.details[0].value, MISSING);
+    assert_eq!(view.details[1].value, MISSING);
+    assert_eq!(view.details[2].value, "0 bytes");
+}
+
+#[test]
+fn gpu_view_tone_thresholds_and_partial_range() {
+    let page = GpuPage {
+        model: None,
+        usage: Some(EngineUsage {
+            render_percent: 69.9,
+            video_percent: 70.0,
+            copy_percent: 89.9,
+        }),
+        frequency_mhz: Some(400),
+        min_frequency_mhz: Some(300),
+        max_frequency_mhz: None,
+        memory_bytes: 0,
+    };
+    let view = gpu_view(&page);
+    assert_eq!(view.rings[0].segments[0].tone, Tone::User);
+    assert_eq!(view.rings[0].center_tone, None);
+    assert_eq!(view.rings[1].segments[0].tone, Tone::Warning);
+    assert_eq!(view.rings[1].center_tone, Some(Tone::Warning));
+    assert_eq!(view.rings[2].segments[0].tone, Tone::Warning);
+    assert_eq!(view.rings[2].center_tone, Some(Tone::Warning));
+    assert_eq!(view.details[1].value, MISSING);
+
+    let hot = GpuPage {
+        usage: Some(EngineUsage {
+            render_percent: 90.0,
+            video_percent: 0.0,
+            copy_percent: 0.0,
+        }),
+        ..page
+    };
+    let hot_view = gpu_view(&hot);
+    assert_eq!(hot_view.rings[0].segments[0].tone, Tone::Bad);
+    assert_eq!(hot_view.rings[0].center_tone, Some(Tone::Bad));
+}
+
+#[test]
+fn gpu_view_clamps_nan_usage_to_zero() {
+    let page = GpuPage {
+        model: None,
+        usage: Some(EngineUsage {
+            render_percent: f64::NAN,
+            video_percent: f64::INFINITY,
+            copy_percent: -5.0,
+        }),
+        frequency_mhz: None,
+        min_frequency_mhz: None,
+        max_frequency_mhz: None,
+        memory_bytes: 0,
+    };
+    let view = gpu_view(&page);
+    assert_eq!(view.rings[0].segments[0].fraction, 0.0);
+    assert_eq!(view.rings[0].center, "0%");
+    assert_eq!(view.rings[1].segments[0].fraction, 0.0);
+    assert_eq!(view.rings[1].center, "0%");
+    assert_eq!(view.rings[2].segments[0].fraction, 0.0);
+    assert_eq!(view.rings[2].center, "0%");
+}
+
+#[test]
+fn gpu_history_bounds_to_60_samples_and_clears() {
+    let mut history = GpuHistory::new();
+    for i in 0..75 {
+        history.push(f64::from(i));
+    }
+    assert_eq!(history.usage().len(), GPU_HISTORY_CAPACITY);
+    assert_eq!(history.usage().len(), 60);
+    let samples: Vec<f64> = history.usage().samples().collect();
+    assert_eq!(samples.first(), Some(&15.0));
+    assert_eq!(samples.last(), Some(&74.0));
+    history.clear();
+    assert!(history.usage().is_empty());
 }
