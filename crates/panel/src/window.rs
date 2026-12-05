@@ -1,6 +1,6 @@
-//! The window: a CPU | Memory switcher, the two pages, a Refresh footer, and an error page with
-//! Retry while the daemon cannot be reached. One window per session: a second launch only
-//! brings it forward on the page it names.
+//! The window: a CPU | Memory | Battery | Network switcher, the four pages, a Refresh footer,
+//! and an error page with Retry while the daemon cannot be reached. One window per session: a
+//! second launch only brings it forward on the page it names.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::OsString;
@@ -10,21 +10,24 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{Align, Box as GtkBox, Label, Orientation, gio, glib};
-use statsbar_core::ipc::{CpuPage, Event, MemoryPage, Page, Request};
+use statsbar_core::ipc::{BatteryPage, CpuPage, Event, MemoryPage, NetworkPage, Page, Request};
 
 use crate::cli;
 use crate::link::{Incoming, Link, LinkError, socket_path};
 use crate::quit::quit;
-use crate::view::{QuitTarget, cpu_view, memory_view};
+use crate::view::{
+    QuitTarget, ThroughputHistory, battery_view, cpu_view, memory_view, network_view,
+};
 use crate::widgets::{
-    BarWidget, CoresWidget, ProcessesWidget, RingWidget, RowsWidget, section, tone_css,
+    BarWidget, CoresWidget, ProcessesWidget, RingWidget, RowsWidget, SparklineWidget, section,
+    tone_css,
 };
 
 /// The D-Bus name GTK uses to find a running panel; a second launch hands it its arguments.
 pub const APP_ID: &str = "io.github.MatrixI.StatsBar";
 /// For the handshake and each request. The daemon answers from its main loop within a tick.
 const LINK_TIMEOUT: Duration = Duration::from_secs(2);
-const WIDTH: i32 = 340;
+const WIDTH: i32 = 360;
 /// Tall enough for the CPU page of an eight-thread CPU. The window is sized before the first
 /// event fills the page, so it cannot take its height from the content.
 const HEIGHT: i32 = 860;
@@ -43,6 +46,8 @@ fn page_of_name(name: &str) -> Option<Page> {
     match name {
         "cpu" => Some(Page::Cpu),
         "memory" => Some(Page::Memory),
+        "battery" => Some(Page::Battery),
+        "network" => Some(Page::Network),
         _ => None,
     }
 }
@@ -243,6 +248,196 @@ impl MemoryWidgets {
     }
 }
 
+struct BatteryWidgets {
+    stack: gtk::Stack,
+    subtitle: Label,
+    rings: [RingWidget; 2],
+    details: RowsWidget,
+    adapter_title: Label,
+    adapter: RowsWidget,
+    fan_title: Label,
+    fan_bar: BarWidget,
+    fan_rows: RowsWidget,
+    identity_title: Label,
+    identity: RowsWidget,
+}
+
+impl BatteryWidgets {
+    fn new() -> BatteryWidgets {
+        let content = page_box();
+        let subtitle = subtitle_label();
+        let rings = [RingWidget::new(), RingWidget::new()];
+        let details = RowsWidget::new();
+        let adapter_title = section("Adapter");
+        let adapter = RowsWidget::new();
+        let fan_title = section("Fan");
+        let fan_bar = BarWidget::new();
+        let fan_rows = RowsWidget::new();
+        let identity_title = section("Hardware");
+        let identity = RowsWidget::new();
+        content.append(&subtitle);
+        content.append(&rings_box(&rings));
+        content.append(&section("Details"));
+        content.append(&details.root);
+        content.append(&adapter_title);
+        content.append(&adapter.root);
+        content.append(&fan_title);
+        content.append(&fan_bar.area);
+        content.append(&fan_rows.root);
+        content.append(&identity_title);
+        content.append(&identity.root);
+        BatteryWidgets {
+            stack: waiting_stack(&content),
+            subtitle,
+            rings,
+            details,
+            adapter_title,
+            adapter,
+            fan_title,
+            fan_bar,
+            fan_rows,
+            identity_title,
+            identity,
+        }
+    }
+
+    fn show(&self, page: &BatteryPage) {
+        let view = battery_view(page);
+        self.subtitle.set_visible(view.subtitle.is_some());
+        self.subtitle
+            .set_label(view.subtitle.as_deref().unwrap_or_default());
+        for (widget, ring) in self.rings.iter().zip(&view.rings) {
+            widget.show(ring);
+        }
+        self.details.show(&view.details);
+
+        let show_adapter = !view.adapter.is_empty();
+        self.adapter_title.set_visible(show_adapter);
+        self.adapter.root.set_visible(show_adapter);
+        self.adapter.show(&view.adapter);
+
+        match &view.fan {
+            Some(fan) => {
+                self.fan_title.set_visible(true);
+                self.fan_bar.area.set_visible(true);
+                self.fan_rows.root.set_visible(true);
+                self.fan_bar.show(&fan.bar);
+                self.fan_rows.show(&fan.rows);
+            }
+            None => {
+                self.fan_title.set_visible(false);
+                self.fan_bar.area.set_visible(false);
+                self.fan_rows.root.set_visible(false);
+            }
+        }
+
+        let show_identity = !view.identity.is_empty();
+        self.identity_title.set_visible(show_identity);
+        self.identity.root.set_visible(show_identity);
+        self.identity.show(&view.identity);
+
+        self.stack.set_visible_child_name("content");
+    }
+}
+
+struct NetworkWidgets {
+    stack: gtk::Stack,
+    subtitle: Label,
+    sparkline: SparklineWidget,
+    throughput: RowsWidget,
+    wifi_title: Label,
+    wifi: RowsWidget,
+    connection_title: Label,
+    connection: RowsWidget,
+    latency_title: Label,
+    latency: RowsWidget,
+    public_ip_title: Label,
+    public_ip: RowsWidget,
+    history: RefCell<ThroughputHistory>,
+}
+
+impl NetworkWidgets {
+    fn new() -> NetworkWidgets {
+        let content = page_box();
+        let subtitle = subtitle_label();
+        let sparkline = SparklineWidget::new();
+        let throughput = RowsWidget::new();
+        let wifi_title = section("Wi-Fi");
+        let wifi = RowsWidget::new();
+        let connection_title = section("Connection");
+        let connection = RowsWidget::new();
+        let latency_title = section("Latency");
+        let latency = RowsWidget::new();
+        let public_ip_title = section("Public IP");
+        let public_ip = RowsWidget::new();
+        content.append(&subtitle);
+        content.append(&section("Throughput"));
+        content.append(&sparkline.root);
+        content.append(&throughput.root);
+        content.append(&wifi_title);
+        content.append(&wifi.root);
+        content.append(&connection_title);
+        content.append(&connection.root);
+        content.append(&latency_title);
+        content.append(&latency.root);
+        content.append(&public_ip_title);
+        content.append(&public_ip.root);
+        NetworkWidgets {
+            stack: waiting_stack(&content),
+            subtitle,
+            sparkline,
+            throughput,
+            wifi_title,
+            wifi,
+            connection_title,
+            connection,
+            latency_title,
+            latency,
+            public_ip_title,
+            public_ip,
+            history: RefCell::new(ThroughputHistory::new()),
+        }
+    }
+
+    fn show(&self, page: &NetworkPage) {
+        let view = network_view(page);
+        self.subtitle.set_label(&view.subtitle);
+
+        let interface = page.info.as_ref().map(|info| info.interface.as_str());
+        {
+            let mut history = self.history.borrow_mut();
+            history.record(
+                interface,
+                page.throughput.download_rate,
+                page.throughput.upload_rate,
+            );
+            self.sparkline.show(&history);
+        }
+
+        self.throughput.show(&view.throughput);
+
+        for (title, rows_widget, rows) in [
+            (&self.wifi_title, &self.wifi, &view.wifi),
+            (&self.connection_title, &self.connection, &view.connection),
+            (&self.latency_title, &self.latency, &view.latency),
+            (&self.public_ip_title, &self.public_ip, &view.public_ip),
+        ] {
+            let visible = !rows.is_empty();
+            title.set_visible(visible);
+            rows_widget.root.set_visible(visible);
+            rows_widget.show(rows);
+        }
+
+        self.stack.set_visible_child_name("content");
+    }
+
+    fn clear_history(&self) {
+        let mut history = self.history.borrow_mut();
+        history.clear();
+        self.sparkline.show(&history);
+    }
+}
+
 struct Panel {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
@@ -254,6 +449,8 @@ struct Panel {
     refresh: gtk::Button,
     cpu: CpuWidgets,
     memory: MemoryWidgets,
+    battery: BatteryWidgets,
+    network: NetworkWidgets,
     link: RefCell<Option<Link>>,
     /// Raised by each connection attempt, so the events of an older one are ignored.
     generation: Cell<u64>,
@@ -273,6 +470,8 @@ impl Panel {
             };
             let cpu = CpuWidgets::new(Rc::clone(&on_quit));
             let memory = MemoryWidgets::new(on_quit);
+            let battery = BatteryWidgets::new();
+            let network = NetworkWidgets::new();
             let pages = adw::ViewStack::new();
             pages.add_titled_with_icon(
                 &scrolled(&cpu.stack),
@@ -285,6 +484,18 @@ impl Panel {
                 Some(page_name(Page::Memory)),
                 "Memory",
                 "drive-harddisk-solidstate-symbolic",
+            );
+            pages.add_titled_with_icon(
+                &scrolled(&battery.stack),
+                Some(page_name(Page::Battery)),
+                "Battery",
+                "battery-good-symbolic",
+            );
+            pages.add_titled_with_icon(
+                &scrolled(&network.stack),
+                Some(page_name(Page::Network)),
+                "Network",
+                "network-transmit-receive-symbolic",
             );
             let retry = gtk::Button::builder()
                 .label("Retry")
@@ -308,7 +519,7 @@ impl Panel {
                 .title_widget(
                     &adw::ViewSwitcher::builder()
                         .stack(&pages)
-                        .policy(adw::ViewSwitcherPolicy::Wide)
+                        .policy(adw::ViewSwitcherPolicy::Narrow)
                         .build(),
                 )
                 .build();
@@ -359,6 +570,8 @@ impl Panel {
                 refresh,
                 cpu,
                 memory,
+                battery,
+                network,
                 link: RefCell::new(None),
                 generation: Cell::new(0),
                 connecting: Cell::new(false),
@@ -436,7 +649,8 @@ impl Panel {
                 match *event {
                     Event::Cpu(page) => panel.cpu.show(&page),
                     Event::Memory(page) => panel.memory.show(&page),
-                    Event::Battery(_) | Event::Network(_) => {}
+                    Event::Battery(page) => panel.battery.show(&page),
+                    Event::Network(page) => panel.network.show(&page),
                     // The reader turns an error line into `Closed`.
                     Event::Error { .. } => {}
                 }
@@ -463,6 +677,7 @@ impl Panel {
         }
         // Dropping the link closes the socket and ends its reader thread.
         self.link.replace(None);
+        self.network.clear_history();
         self.refresh.set_sensitive(false);
         self.status.set_description(Some(message));
         self.root.set_visible_child_name("error");
