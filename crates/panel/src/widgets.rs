@@ -6,12 +6,20 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use gtk::{Align, Box as GtkBox, DrawingArea, Label, Orientation, cairo, gdk};
+use statsbar_core::format::fmt_rate;
 
-use crate::view::{Core, ProcessRow, QuitTarget, Ring, Row, Segment, Tone};
+use crate::view::{
+    Core, ProcessRow, QuitTarget, Ring, Row, Segment, THROUGHPUT_HISTORY_CAPACITY,
+    ThroughputHistory, Tone,
+};
 
 const RING_SIZE: i32 = 86;
 const RING_WIDTH: f64 = 8.0;
 const BAR_HEIGHT: i32 = 10;
+const SPARKLINE_HEIGHT: i32 = 56;
+const SPARKLINE_LINE_WIDTH: f64 = 1.5;
+const SPARKLINE_FILL_ALPHA: f32 = 0.18;
+const SPARKLINE_MIDLINE_ALPHA: f32 = 0.15;
 const CORE_BAR_HEIGHT: i32 = 36;
 const CORE_COLUMNS: u32 = 4;
 /// The daemon sends six; this is the table's fixed size.
@@ -219,6 +227,144 @@ impl BarWidget {
 
     pub fn show(&self, segments: &[Segment]) {
         self.segments.replace(segments.to_vec());
+        self.area.queue_draw();
+    }
+}
+
+struct SparklineData {
+    samples: Vec<(f64, f64)>,
+    scale_max: f64,
+}
+
+impl Default for SparklineData {
+    fn default() -> Self {
+        Self {
+            samples: Vec::new(),
+            scale_max: 1000.0,
+        }
+    }
+}
+
+/// A 60-sample download/upload throughput sparkline with peak-scale caption.
+pub struct SparklineWidget {
+    pub root: GtkBox,
+    area: DrawingArea,
+    scale: Label,
+    data: Rc<RefCell<SparklineData>>,
+}
+
+impl SparklineWidget {
+    pub fn new() -> SparklineWidget {
+        let data: Rc<RefCell<SparklineData>> = Rc::default();
+        let scale = Label::builder().xalign(1.0).build();
+        scale.add_css_class("caption");
+        scale.add_css_class("numeric");
+        scale.add_css_class("dim-label");
+        let area = DrawingArea::builder()
+            .content_height(SPARKLINE_HEIGHT)
+            .hexpand(true)
+            .build();
+        let drawn = Rc::clone(&data);
+        area.set_draw_func(move |area, context, width, height| {
+            let (width, height) = (f64::from(width), f64::from(height));
+            if width <= 0.0 || height <= 0.0 {
+                return;
+            }
+            let foreground = area.color();
+            context.set_source_color(&foreground.with_alpha(TRACK_ALPHA));
+            context.rectangle(0.0, 0.0, width, height);
+            let _ = context.fill();
+
+            context.set_line_width(1.0);
+            context.set_source_color(&foreground.with_alpha(SPARKLINE_MIDLINE_ALPHA));
+            context.move_to(0.0, height / 2.0);
+            context.line_to(width, height / 2.0);
+            let _ = context.stroke();
+
+            let state = drawn.borrow();
+            let len = state.samples.len();
+            if len == 0 {
+                return;
+            }
+            let max = state.scale_max.max(1.0);
+            let pad = SPARKLINE_LINE_WIDTH;
+            let usable = (height - 2.0 * pad).max(1.0);
+            let y_for = |value: f64| height - pad - (value / max).clamp(0.0, 1.0) * usable;
+
+            if len == 1 {
+                let (down, up) = state.samples[0];
+                let x = (width - pad).max(pad);
+                for (value, tone) in [(down, Tone::User), (up, Tone::Good)] {
+                    context.set_source_color(&rgba(tone, foreground));
+                    context.arc(x, y_for(value), 2.0, 0.0, std::f64::consts::TAU);
+                    let _ = context.fill();
+                }
+                return;
+            }
+
+            let slots = (THROUGHPUT_HISTORY_CAPACITY.max(2) - 1) as f64;
+            let step = width / slots;
+            let x_for = |index: usize| width - (len - 1 - index) as f64 * step;
+
+            // Download translucent area fill.
+            context.move_to(x_for(0), height);
+            for (index, &(down, _)) in state.samples.iter().enumerate() {
+                context.line_to(x_for(index), y_for(down));
+            }
+            context.line_to(x_for(len - 1), height);
+            context.close_path();
+            context
+                .set_source_color(&rgba(Tone::User, foreground).with_alpha(SPARKLINE_FILL_ALPHA));
+            let _ = context.fill();
+
+            context.set_line_width(SPARKLINE_LINE_WIDTH);
+            context.set_line_join(cairo::LineJoin::Round);
+            context.set_line_cap(cairo::LineCap::Round);
+
+            // Download polyline.
+            context.set_source_color(&rgba(Tone::User, foreground));
+            for (index, &(down, _)) in state.samples.iter().enumerate() {
+                let (x, y) = (x_for(index), y_for(down));
+                if index == 0 {
+                    context.move_to(x, y);
+                } else {
+                    context.line_to(x, y);
+                }
+            }
+            let _ = context.stroke();
+
+            // Upload polyline.
+            context.set_source_color(&rgba(Tone::Good, foreground));
+            for (index, &(_, up)) in state.samples.iter().enumerate() {
+                let (x, y) = (x_for(index), y_for(up));
+                if index == 0 {
+                    context.move_to(x, y);
+                } else {
+                    context.line_to(x, y);
+                }
+            }
+            let _ = context.stroke();
+        });
+
+        let root = GtkBox::new(Orientation::Vertical, 4);
+        root.append(&scale);
+        root.append(&area);
+        SparklineWidget {
+            root,
+            area,
+            scale,
+            data,
+        }
+    }
+
+    pub fn show(&self, history: &ThroughputHistory) {
+        let scale_max = history.scale_max();
+        self.scale.set_label(&fmt_rate(scale_max));
+        let mut data = self.data.borrow_mut();
+        data.samples.clear();
+        data.samples.extend(history.samples());
+        data.scale_max = scale_max;
+        drop(data);
         self.area.queue_draw();
     }
 }

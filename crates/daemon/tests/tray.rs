@@ -7,7 +7,10 @@ use statsbard::app::Command;
 use statsbard::app::READERS;
 use statsbard::config::Items;
 use statsbard::summary;
-use statsbard::tray::{self, CPU_MENU_ROWS, Hub, Look, MEMORY_MENU_ROWS, MetricItem, OPEN_DETAILS};
+use statsbard::tray::{
+    self, BATTERY_MENU_ROWS, CPU_MENU_ROWS, FAN_MENU_ROWS, Hub, Look, MEMORY_MENU_ROWS, MetricItem,
+    NETWORK_MENU_ROWS, OPEN_DETAILS,
+};
 
 fn hub(capacity: usize) -> (Hub, async_channel::Receiver<Command>) {
     let (sender, receiver) = async_channel::bounded(capacity);
@@ -211,7 +214,7 @@ fn metric_item_ids_are_stable_and_rows_are_not_clickable() {
     );
     let (mut fan, _receiver) = item(ReaderId::Fan);
     fan.rows = vec!["Speed 3000 RPM".to_owned()];
-    match &fan.menu()[0] {
+    match &fan.menu()[2] {
         MenuItem::Standard(item) => {
             assert_eq!(item.label, "Speed 3000 RPM");
             assert!(!item.enabled);
@@ -285,10 +288,13 @@ fn entries(menu: &[MenuItem<MetricItem>]) -> Vec<(String, bool, bool)> {
 }
 
 #[test]
-fn cpu_and_memory_menus_open_their_page_above_reserved_rows() {
+fn every_metric_menu_opens_its_page_above_reserved_rows() {
     for (reader, places) in [
         (ReaderId::Cpu, CPU_MENU_ROWS),
         (ReaderId::Memory, MEMORY_MENU_ROWS),
+        (ReaderId::Battery, BATTERY_MENU_ROWS),
+        (ReaderId::Fan, FAN_MENU_ROWS),
+        (ReaderId::Network, NETWORK_MENU_ROWS),
     ] {
         let (item, _receiver) = item(reader);
         let menu = entries(&item.menu());
@@ -334,13 +340,43 @@ fn every_row_the_summaries_give_has_a_place() {
         ..Default::default()
     };
     assert_eq!(summary::memory_rows(&zswap).len(), MEMORY_MENU_ROWS);
+    let full_battery = statsbar_core::battery::BatteryFigures {
+        percent: 80,
+        status: statsbar_core::battery::ChargeStatus::Discharging,
+        estimate: Some(statsbar_core::battery::Estimate::ToEmpty { minutes: 120 }),
+        power_watts: Some(12.5),
+        health_percent: Some(92.0),
+        full_mah: Some(4600),
+        design_mah: Some(5000),
+        voltage_volts: Some(11.8),
+        cycles: Some(42),
+        adapter_online: Some(false),
+    };
+    assert_eq!(
+        summary::battery_rows(&full_battery).len(),
+        BATTERY_MENU_ROWS
+    );
+    let fan = statsbar_core::fan::FanSpeed {
+        rpm: 3000,
+        min_rpm: 0,
+        max_rpm: 5300,
+    };
+    assert_eq!(summary::fan_rows(&fan).len(), FAN_MENU_ROWS);
+    let reading = Reading::default();
+    assert_eq!(
+        summary::network_rows(Some("wlan0"), &reading).len(),
+        NETWORK_MENU_ROWS
+    );
 }
 
 #[test]
-fn open_details_sends_its_page_and_other_items_have_none() {
+fn open_details_sends_its_page() {
     for (reader, page) in [
         (ReaderId::Cpu, statsbar_core::ipc::Page::Cpu),
         (ReaderId::Memory, statsbar_core::ipc::Page::Memory),
+        (ReaderId::Battery, statsbar_core::ipc::Page::Battery),
+        (ReaderId::Fan, statsbar_core::ipc::Page::Battery),
+        (ReaderId::Network, statsbar_core::ipc::Page::Network),
     ] {
         let (mut item, receiver) = item(reader);
         let menu = item.menu();
@@ -348,11 +384,11 @@ fn open_details_sends_its_page_and_other_items_have_none() {
             panic!("expected Open details");
         };
         (open.activate)(&mut item);
-        assert_eq!(receiver.try_recv(), Ok(Command::OpenPage(page)));
-    }
-    for reader in [ReaderId::Battery, ReaderId::Fan, ReaderId::Network] {
-        let (item, _receiver) = item(reader);
-        assert!(item.menu().is_empty(), "{reader:?}");
+        assert_eq!(
+            receiver.try_recv(),
+            Ok(Command::OpenPage(page)),
+            "{reader:?}"
+        );
     }
 }
 
@@ -373,10 +409,13 @@ fn a_full_command_queue_drops_open_details_too() {
 }
 
 #[test]
-fn a_left_click_opens_the_page_of_cpu_and_memory_only() {
+fn a_left_click_opens_each_items_page() {
     for (reader, page) in [
         (ReaderId::Cpu, statsbar_core::ipc::Page::Cpu),
         (ReaderId::Memory, statsbar_core::ipc::Page::Memory),
+        (ReaderId::Battery, statsbar_core::ipc::Page::Battery),
+        (ReaderId::Fan, statsbar_core::ipc::Page::Battery),
+        (ReaderId::Network, statsbar_core::ipc::Page::Network),
     ] {
         let (mut item, receiver) = item(reader);
         item.activate(10, 20);
@@ -386,11 +425,6 @@ fn a_left_click_opens_the_page_of_cpu_and_memory_only() {
             "{reader:?}"
         );
         assert!(receiver.try_recv().is_err(), "one command per click");
-    }
-    for reader in [ReaderId::Battery, ReaderId::Fan, ReaderId::Network] {
-        let (mut item, receiver) = item(reader);
-        item.activate(10, 20);
-        assert!(receiver.try_recv().is_err(), "{reader:?} sends nothing");
     }
 }
 

@@ -44,8 +44,12 @@ async function noErrors() {
     equal(errors.splice(0), [], 'onError calls');
 }
 
-test('the page items are CPU and Memory only', () => {
-    equal([...PAGE_ITEM_IDS].sort(), ['statsbar-cpu', 'statsbar-memory'], 'ids');
+test('the page items are all five metric items', () => {
+    equal(
+        [...PAGE_ITEM_IDS].sort(),
+        ['statsbar-battery', 'statsbar-cpu', 'statsbar-fan', 'statsbar-memory', 'statsbar-network'],
+        'ids',
+    );
 });
 
 test('appindicator roles are recognised and others are not', () => {
@@ -54,7 +58,7 @@ test('appindicator roles are recognised and others are not', () => {
     equal(isAppIndicatorRole(undefined), false, 'no role');
 });
 
-for (const id of ['statsbar-cpu', 'statsbar-memory']) {
+for (const id of ['statsbar-cpu', 'statsbar-memory', 'statsbar-battery', 'statsbar-fan', 'statsbar-network']) {
     test(`a primary press on ${id} closes the menu and opens the page at the press`, async () => {
         const {button, calls} = fakeButton(id);
         equal(openOnPrimaryPress(button, press(PRIMARY), PRIMARY, recordError), 'opened', 'outcome');
@@ -64,7 +68,7 @@ for (const id of ['statsbar-cpu', 'statsbar-memory']) {
     });
 }
 
-for (const id of ['statsbar-hub', 'statsbar-battery', 'statsbar-fan', 'statsbar-network', 'org.other.App']) {
+for (const id of ['statsbar-hub', 'org.other.App']) {
     test(`a primary press on ${id} is left to the menu`, async () => {
         const {button, calls} = fakeButton(id);
         equal(openOnPrimaryPress(button, press(PRIMARY), PRIMARY, recordError), 'ignored', 'outcome');
@@ -74,14 +78,16 @@ for (const id of ['statsbar-hub', 'statsbar-battery', 'statsbar-fan', 'statsbar-
     });
 }
 
-for (const [name, which] of [['secondary', SECONDARY], ['middle', MIDDLE]]) {
-    test(`a ${name} press on CPU is left alone`, async () => {
-        const {button, calls} = fakeButton('statsbar-cpu');
-        equal(openOnPrimaryPress(button, press(which), PRIMARY, recordError), 'ignored', 'outcome');
-        equal(calls.open, [], 'open calls');
-        equal(calls.menuClosed, 0, 'menu untouched');
-        await noErrors();
-    });
+for (const id of ['statsbar-cpu', 'statsbar-battery', 'statsbar-fan', 'statsbar-network']) {
+    for (const [name, which] of [['secondary', SECONDARY], ['middle', MIDDLE]]) {
+        test(`a ${name} press on ${id} is left alone`, async () => {
+            const {button, calls} = fakeButton(id);
+            equal(openOnPrimaryPress(button, press(which), PRIMARY, recordError), 'ignored', 'outcome');
+            equal(calls.open, [], 'open calls');
+            equal(calls.menuClosed, 0, 'menu untouched');
+            await noErrors();
+        });
+    }
 }
 
 test('a button without _indicator (legacy tray icon, or a renamed field) is ignored', async () => {

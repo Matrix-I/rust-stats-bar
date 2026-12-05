@@ -351,13 +351,20 @@ task. "Evidence" is what its end-to-end check must show.
   (`5274 kB` after TLS fetch). Online USB-C PD and live disconnect were not toggled on host and are
   covered by unit/NM tests.
 
-### Plan 05b — Battery & Network panel pages and click extension *(next)*
-- **Scope:** GTK4/libadwaita Battery and Network pages in `statsbar-panel` speaking IPC v2; "Open
-  details…" menu items and single-click GNOME Shell extension support for Battery and Network.
-- **Evidence:** panel Battery and Network pages match `BAT0`, `dell_smm`, and `nmcli device show`;
-  single-click opens each page; closing the panel returns the daemon to its closed-page cadence.
+### Plan 05b — Battery & Network panel pages and click extension *(written: `docs/plans/2026-12-05-rust-statsbar-05b-battery-network-panel.md`)*
+- **Scope:** GTK4/libadwaita Battery and Network pages (with a 60-sample Cairo upload/download
+  sparkline) in `statsbar-panel` speaking IPC v2; `"Open details…"` menu items with reserved rows
+  and single-click GNOME Shell extension support for Battery, Fan (opening Battery), and Network.
+- **Evidence:** [the end-to-end run](../spikes/2026-12-05-05b-battery-network-panel-e2e.md). D-Bus
+  tray menus exposed `"Open details…"` with reserved rows for `statsbar-battery` (11),
+  `statsbar-fan` (4), and `statsbar-network` (7); IPC v2 `Event::Battery` and `Event::Network`
+  matched `BAT0/uevent`, `dell_smm`, and `nmcli device show wlo1`; `statsbar-panel --page battery`
+  and `--page network` reused a single Cairo window (`count=1`); closing the panel left zero panel
+  processes and returned daemon `syscr/s` from `57.5/s` to `16.0/s` (baseline `18.0/s`). GNOME Shell
+  click logic verified by `gjs` unit tests (`clicks: all 22 passed`, `hooks: all 13 passed`,
+  `install-extension: all passed`); live Wayland re-login click check was not run.
 
-### Plan 06 — GPU
+### Plan 06 — GPU *(next)*
 - **Scope:** fdinfo reader with the pid cache; three rings and a 60-sample history chart.
 - **Core additions:** `gpu::parse_fdinfo`, `gpu::EngineUsage::between`.
 - **Tests:** two fds sharing one `drm-client-id` counted once; a client that exits between samples; an

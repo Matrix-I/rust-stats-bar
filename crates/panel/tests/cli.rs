@@ -15,6 +15,14 @@ fn the_page_comes_from_the_flag_and_defaults_to_cpu() {
         page_from_args(&args(&["--page", "memory"])),
         Ok(Page::Memory)
     );
+    assert_eq!(
+        page_from_args(&args(&["--page", "battery"])),
+        Ok(Page::Battery)
+    );
+    assert_eq!(
+        page_from_args(&args(&["--page", "network"])),
+        Ok(Page::Network)
+    );
 }
 
 #[test]
@@ -25,6 +33,10 @@ fn anything_else_is_a_usage_error() {
         &["memory"],
         &["--page", "cpu", "x"],
     ] {
-        assert!(page_from_args(&args(bad)).is_err(), "{bad:?}");
+        let err = page_from_args(&args(bad)).unwrap_err();
+        assert!(
+            err.contains("cpu|memory|battery|network"),
+            "{bad:?} gave {err:?}"
+        );
     }
 }

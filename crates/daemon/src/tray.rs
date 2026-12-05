@@ -90,15 +90,24 @@ fn reserved_row<T>() -> MenuItem<T> {
 pub const CPU_MENU_ROWS: usize = 5;
 /// The most rows `summary::memory_rows` gives: six, and Compressed while zswap holds pages.
 pub const MEMORY_MENU_ROWS: usize = 7;
+/// The most rows `summary::battery_rows` gives: Charge, Status, estimate, Power, Health, Capacity,
+/// Voltage, Cycles, and Adapter.
+pub const BATTERY_MENU_ROWS: usize = 9;
+/// The most rows `summary::fan_rows` gives: Speed and Max.
+pub const FAN_MENU_ROWS: usize = 2;
+/// The most rows `summary::network_rows` gives: Interface, Download, Upload, Downloaded, and
+/// Uploaded.
+pub const NETWORK_MENU_ROWS: usize = 5;
 pub const OPEN_DETAILS: &str = "Open details…";
 
-/// Rows kept from the start in a menu that has "Open details…". Other menus have no clickable
-/// item, so their layout may change.
+/// Rows kept from the start in each metric menu so showing rows later never shifts menu ids.
 fn reserved_rows(reader: ReaderId) -> usize {
     match reader {
         ReaderId::Cpu => CPU_MENU_ROWS,
         ReaderId::Memory => MEMORY_MENU_ROWS,
-        ReaderId::Battery | ReaderId::Fan | ReaderId::Network => 0,
+        ReaderId::Battery => BATTERY_MENU_ROWS,
+        ReaderId::Fan => FAN_MENU_ROWS,
+        ReaderId::Network => NETWORK_MENU_ROWS,
     }
 }
 
