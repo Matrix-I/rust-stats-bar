@@ -39,6 +39,7 @@ fn page_name(page: Page) -> &'static str {
         Page::Memory => "memory",
         Page::Battery => "battery",
         Page::Network => "network",
+        Page::Gpu => "gpu",
     }
 }
 
@@ -48,6 +49,7 @@ fn page_of_name(name: &str) -> Option<Page> {
         "memory" => Some(Page::Memory),
         "battery" => Some(Page::Battery),
         "network" => Some(Page::Network),
+        "gpu" => Some(Page::Gpu),
         _ => None,
     }
 }
@@ -651,6 +653,8 @@ impl Panel {
                     Event::Memory(page) => panel.memory.show(&page),
                     Event::Battery(page) => panel.battery.show(&page),
                     Event::Network(page) => panel.network.show(&page),
+                    // Full GPU widgets land in Task 6.
+                    Event::Gpu(_) => {}
                     // The reader turns an error line into `Closed`.
                     Event::Error { .. } => {}
                 }

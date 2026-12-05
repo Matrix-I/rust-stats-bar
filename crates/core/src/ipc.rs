@@ -9,12 +9,13 @@ use serde::{Deserialize, Serialize};
 use crate::battery::{AdapterInfo, BatteryFigures, BatteryIdentity};
 use crate::cpu::CpuLoad;
 use crate::fan::FanSpeed;
+use crate::gpu::EngineUsage;
 use crate::memory::{MemoryBuckets, Pressure};
 use crate::network::{NetworkInfo, PingStats, PublicIp};
 use crate::system::Thermal;
 use crate::throughput::Reading;
 
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -36,6 +37,7 @@ pub enum Page {
     Memory,
     Battery,
     Network,
+    Gpu,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +59,7 @@ pub enum Event {
     Memory(MemoryPage),
     Battery(BatteryPage),
     Network(NetworkPage),
+    Gpu(GpuPage),
     /// The last line before the daemon closes a connection for a protocol reason. A connection
     /// it drops for its uid, a stalled reader or a failed write gets none.
     Error {
@@ -142,4 +145,16 @@ pub struct NetworkPage {
     pub ping: Option<PingStats>,
     pub public_ip: Option<PublicIp>,
     pub public_ip_enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GpuPage {
+    pub model: Option<String>,
+    /// `None` until the second sample.
+    pub usage: Option<EngineUsage>,
+    pub frequency_mhz: Option<u32>,
+    pub min_frequency_mhz: Option<u32>,
+    pub max_frequency_mhz: Option<u32>,
+    /// Sum of `drm-total-system0` across this user's unique DRM clients.
+    pub memory_bytes: u64,
 }

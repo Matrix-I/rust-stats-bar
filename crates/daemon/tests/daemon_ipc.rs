@@ -329,8 +329,8 @@ impl Session {
             events: BufReader::new(stream.try_clone().expect("clone")),
             stream,
         };
-        assert_eq!(panel.line(), "{\"protocol\":2}\n");
-        panel.send("{\"protocol\":2}\n");
+        assert_eq!(panel.line(), "{\"protocol\":3}\n");
+        panel.send("{\"protocol\":3}\n");
         panel
     }
 }
@@ -686,4 +686,68 @@ fn network_page_is_served_over_socket_with_public_ip_disabled() {
     };
     assert!(!page.public_ip_enabled);
     assert_eq!(page.public_ip, None);
+}
+
+#[test]
+fn gpu_page_streams_when_watched_even_when_hidden() {
+    let session = Session::new("gpu", ALL_HIDDEN);
+    let (daemon, _log, _hub) = session.start();
+    let mut panel = session.panel();
+
+    panel.send("{\"type\":\"subscribe\",\"page\":\"gpu\"}\n");
+    let first = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected first Gpu event, got {other:?}"),
+    };
+    assert_eq!(first.usage, None, "first sample only sets fdinfo baseline");
+
+    let second = match panel.event() {
+        Event::Gpu(page) => page,
+        other => panic!("expected second Gpu event, got {other:?}"),
+    };
+    let usage = second.usage.expect("second GPU frame computes usage");
+    assert!((0.0..=100.0).contains(&usage.render_percent), "{usage:?}");
+    assert!((0.0..=100.0).contains(&usage.video_percent), "{usage:?}");
+    assert!((0.0..=100.0).contains(&usage.copy_percent), "{usage:?}");
+
+    let freq_path = fs::canonicalize("/sys/class/drm/card1/gt_act_freq_mhz")
+        .ok()
+        .and_then(|path| path.into_os_string().into_string().ok());
+    if let Some(path) = freq_path.as_deref() {
+        assert!(holds(&daemon, path), "gt_act_freq_mhz held while watched");
+    }
+
+    panel.send(UNWATCH);
+    panel.send(WATCH_MEMORY);
+    let mut got_memory = false;
+    for _ in 0..MAX_SKIPPED {
+        match panel.event() {
+            Event::Memory(_) => {
+                got_memory = true;
+                break;
+            }
+            Event::Gpu(_) => {}
+            other => panic!("expected Memory or trailing Gpu event, got {other:?}"),
+        }
+    }
+    assert!(got_memory, "no Memory event after switching from GPU");
+    if let Some(path) = freq_path.as_deref() {
+        assert!(
+            !holds(&daemon, path),
+            "gt_act_freq_mhz closed after unwatch"
+        );
+    }
+
+    let tasks = fs::read_dir(format!("/proc/{}/task", daemon.0.id())).expect("running");
+    let mut threads: Vec<String> = tasks
+        .map(|task| fs::read_to_string(task.expect("listed").path().join("comm")).expect("comm"))
+        .map(|name| name.trim_end().to_owned())
+        .filter(|name| !name.starts_with("blocking-"))
+        .collect();
+    threads.sort();
+    assert_eq!(
+        threads,
+        ["async-io", "statsbar-worker", "statsbard", "statsbard"],
+        "the thread invariant"
+    );
 }

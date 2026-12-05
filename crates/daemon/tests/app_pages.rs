@@ -47,12 +47,13 @@ fn each_page_has_its_readers() {
     assert_eq!(readers_of(Page::Memory), &[Memory]);
     assert_eq!(readers_of(Page::Battery), &[Battery, Fan]);
     assert_eq!(readers_of(Page::Network), &[Network]);
+    assert_eq!(readers_of(Page::Gpu), &[Gpu]);
     assert_eq!(pages_for_reader(Cpu), &[Page::Cpu]);
     assert_eq!(pages_for_reader(Memory), &[Page::Memory]);
     assert_eq!(pages_for_reader(Battery), &[Page::Battery]);
     assert_eq!(pages_for_reader(Fan), &[Page::Battery]);
     assert_eq!(pages_for_reader(Network), &[Page::Network]);
-    assert_eq!(pages_for_reader(Gpu), &[]);
+    assert_eq!(pages_for_reader(Gpu), &[Page::Gpu]);
 }
 
 #[test]
@@ -243,7 +244,7 @@ fn every_metric_has_its_menu_page() {
     assert_eq!(menu_page_of(Battery), Some(Page::Battery));
     assert_eq!(menu_page_of(Fan), Some(Page::Battery));
     assert_eq!(menu_page_of(Network), Some(Page::Network));
-    assert_eq!(menu_page_of(Gpu), None);
+    assert_eq!(menu_page_of(Gpu), Some(Page::Gpu));
 }
 
 #[test]

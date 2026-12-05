@@ -317,6 +317,7 @@ fn every_metric_menu_opens_its_page_above_reserved_rows() {
         (ReaderId::Battery, BATTERY_MENU_ROWS),
         (ReaderId::Fan, FAN_MENU_ROWS),
         (ReaderId::Network, NETWORK_MENU_ROWS),
+        (ReaderId::Gpu, GPU_MENU_ROWS),
     ] {
         let (item, _receiver) = item(reader);
         let menu = entries(&item.menu());
@@ -406,15 +407,19 @@ fn every_row_the_summaries_give_has_a_place() {
 }
 
 #[test]
-fn gpu_item_shows_rows_without_open_details_until_its_page_exists() {
-    let (mut gpu, receiver) = item(ReaderId::Gpu);
+fn gpu_item_shows_open_details_and_rows() {
+    let (mut gpu, _receiver) = item(ReaderId::Gpu);
     gpu.rows = vec!["Memory 67.1 MB".to_owned()];
-    assert_eq!(
-        entries(&gpu.menu()),
-        [("Memory 67.1 MB".to_owned(), false, true)]
+    let menu = entries(&gpu.menu());
+    assert_eq!(menu.len(), 2 + GPU_MENU_ROWS);
+    assert_eq!(menu[0], (OPEN_DETAILS.to_owned(), true, true));
+    assert_eq!(menu[1].0, "---");
+    assert_eq!(menu[2], ("Memory 67.1 MB".to_owned(), false, true));
+    assert!(
+        menu[3..]
+            .iter()
+            .all(|entry| *entry == (String::new(), false, false))
     );
-    gpu.activate(0, 0);
-    assert!(receiver.try_recv().is_err());
 }
 
 #[test]
@@ -425,6 +430,7 @@ fn open_details_sends_its_page() {
         (ReaderId::Battery, statsbar_core::ipc::Page::Battery),
         (ReaderId::Fan, statsbar_core::ipc::Page::Battery),
         (ReaderId::Network, statsbar_core::ipc::Page::Network),
+        (ReaderId::Gpu, statsbar_core::ipc::Page::Gpu),
     ] {
         let (mut item, receiver) = item(reader);
         let menu = item.menu();
@@ -464,6 +470,7 @@ fn a_left_click_opens_each_items_page() {
         (ReaderId::Battery, statsbar_core::ipc::Page::Battery),
         (ReaderId::Fan, statsbar_core::ipc::Page::Battery),
         (ReaderId::Network, statsbar_core::ipc::Page::Network),
+        (ReaderId::Gpu, statsbar_core::ipc::Page::Gpu),
     ] {
         let (mut item, receiver) = item(reader);
         item.activate(10, 20);

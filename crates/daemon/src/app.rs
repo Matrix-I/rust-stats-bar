@@ -26,7 +26,13 @@ pub const READERS: [ReaderId; 6] = [
 ];
 
 /// Every page the panel can open.
-pub const PAGES: [Page; 4] = [Page::Cpu, Page::Memory, Page::Battery, Page::Network];
+pub const PAGES: [Page; 5] = [
+    Page::Cpu,
+    Page::Memory,
+    Page::Battery,
+    Page::Network,
+    Page::Gpu,
+];
 
 /// A refresh sooner than this after the last read is ignored: the next read is under a second
 /// away anyway, and a load over a few milliseconds of ticks is noise.
@@ -39,6 +45,7 @@ pub fn readers_of(page: Page) -> &'static [ReaderId] {
         Page::Memory => &[ReaderId::Memory],
         Page::Battery => &[ReaderId::Battery, ReaderId::Fan],
         Page::Network => &[ReaderId::Network],
+        Page::Gpu => &[ReaderId::Gpu],
     }
 }
 
@@ -49,8 +56,7 @@ pub fn pages_for_reader(id: ReaderId) -> &'static [Page] {
         ReaderId::Memory => &[Page::Memory],
         ReaderId::Battery | ReaderId::Fan => &[Page::Battery],
         ReaderId::Network => &[Page::Network],
-        // Task 4 adds `Page::Gpu` and switches this.
-        ReaderId::Gpu => &[],
+        ReaderId::Gpu => &[Page::Gpu],
     }
 }
 
@@ -61,8 +67,7 @@ pub fn menu_page_of(id: ReaderId) -> Option<Page> {
         ReaderId::Memory => Some(Page::Memory),
         ReaderId::Battery | ReaderId::Fan => Some(Page::Battery),
         ReaderId::Network => Some(Page::Network),
-        // Task 4 adds `Page::Gpu` and switches this.
-        ReaderId::Gpu => None,
+        ReaderId::Gpu => Some(Page::Gpu),
     }
 }
 
