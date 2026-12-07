@@ -192,7 +192,7 @@ All of it comes from BlueZ over the system bus, driven by D-Bus signals and neve
   - `BluetoothState::from_objects(adapters: &[Adapter], devices: &[Device]) -> BluetoothState`
   - `fn device_icon(bluez_icon: Option<&str>) -> &'static str`
 
-- [ ] **Step 1.1: Write the failing tests** in `crates/core/tests/bluetooth.rs`:
+- [x] **Step 1.1: Write the failing tests** in `crates/core/tests/bluetooth.rs`:
 
 ```rust
 use statsbar_core::bluetooth::{
@@ -381,11 +381,11 @@ fn bluez_icons_map_to_themed_symbolic_icons() {
 }
 ```
 
-- [ ] **Step 1.2: Run and expect FAIL.**
+- [x] **Step 1.2: Run and expect FAIL.**
   - Command: `cargo test -p statsbar-core --test bluetooth`.
   - Expected: a compile error, `unresolved import statsbar_core::bluetooth`.
 
-- [ ] **Step 1.3: Implement** `crates/core/src/bluetooth.rs`:
+- [x] **Step 1.3: Implement** `crates/core/src/bluetooth.rs`:
 
 ```rust
 //! Bluetooth as BlueZ describes it, reduced to what the tray and the panel show: whether the
@@ -524,11 +524,11 @@ pub fn device_icon(bluez_icon: Option<&str>) -> &'static str {
 
 Then add `pub mod bluetooth;` after `pub mod battery;` in `crates/core/src/lib.rs`.
 
-- [ ] **Step 1.4: Run and expect PASS.**
+- [x] **Step 1.4: Run and expect PASS.**
   - Commands: `cargo fmt`, `cargo test -p statsbar-core --test bluetooth`, and `./scripts/check-core-purity.sh`.
   - Expected: 9 passed, then `core purity: ok`.
 
-- [ ] **Step 1.5:** Ready to commit: `crates/core/src/bluetooth.rs crates/core/src/lib.rs crates/core/tests/bluetooth.rs` — "feat(core): reduce BlueZ objects to the connected devices and power state"
+- [x] **Step 1.5:** Ready to commit: `crates/core/src/bluetooth.rs crates/core/src/lib.rs crates/core/tests/bluetooth.rs` — "feat(core): reduce BlueZ objects to the connected devices and power state"
 
 ---
 
@@ -567,7 +567,7 @@ Then add `pub mod bluetooth;` after `pub mod battery;` in `crates/core/src/lib.r
   - `BluetoothWatch::read(&self, connection: &zbus::Connection) -> zbus::Result<BluetoothState>` (async)
   - `BluetoothWatch::read_with_timeout(&self, connection: &zbus::Connection, timeout: Duration) -> zbus::Result<BluetoothState>` (async)
 
-- [ ] **Step 2.1: Write the shared mock** `crates/daemon/tests/mock_bluez/mod.rs`:
+- [x] **Step 2.1: Write the shared mock** `crates/daemon/tests/mock_bluez/mod.rs`:
 
 ```rust
 //! A stand-in BlueZ for the tests: `ObjectManager` at `/`, one adapter, and devices and
@@ -677,7 +677,7 @@ pub async fn serve(address: &str, name: &'static str) -> zbus::Result<zbus::Conn
 }
 ```
 
-- [ ] **Step 2.2: Write the failing tests** in `crates/daemon/tests/bluez.rs`:
+- [x] **Step 2.2: Write the failing tests** in `crates/daemon/tests/bluez.rs`:
 
 ```rust
 //! `statsbard::bluez`: the property maps BlueZ returns, the match rules, and the watch against a
@@ -1199,11 +1199,11 @@ fn a_bluez_that_does_not_answer_in_time_is_an_error() {
 }
 ```
 
-- [ ] **Step 2.3: Run and expect FAIL.**
+- [x] **Step 2.3: Run and expect FAIL.**
   - Command: `cargo test -p statsbard --test bluez`.
   - Expected: a compile error, `unresolved import statsbard::bluez`.
 
-- [ ] **Step 2.4: Implement** `crates/daemon/src/bluez.rs`:
+- [x] **Step 2.4: Implement** `crates/daemon/src/bluez.rs`:
 
 ```rust
 //! Bluetooth from BlueZ on the system bus. BlueZ publishes its adapters, devices and batteries
@@ -1476,11 +1476,11 @@ impl BluetoothWatch {
 
 Add `pub mod bluez;` after `pub mod autostart;` in `crates/daemon/src/lib.rs`.
 
-- [ ] **Step 2.5: Run and expect PASS.**
+- [x] **Step 2.5: Run and expect PASS.**
   - Commands: `cargo fmt`, `cargo test -p statsbard --test bluez`, then `cargo clippy -p statsbard --all-targets -- -D warnings`.
   - Expected: 5 passed, no warnings.
 
-- [ ] **Step 2.6:** Ready to commit: `crates/daemon/src/bluez.rs crates/daemon/src/lib.rs crates/daemon/tests/bluez.rs crates/daemon/tests/mock_bluez/mod.rs` — "feat(daemon): watch BlueZ over D-Bus signals and read its objects on change"
+- [x] **Step 2.6:** Ready to commit: `crates/daemon/src/bluez.rs crates/daemon/src/lib.rs crates/daemon/tests/bluez.rs crates/daemon/tests/mock_bluez/mod.rs` — "feat(daemon): watch BlueZ over D-Bus signals and read its objects on change"
 
 ---
 
@@ -1527,7 +1527,7 @@ Add `pub mod bluez;` after `pub mod autostart;` in `crates/daemon/src/lib.rs`.
   - `summary::bluetooth_rows(state: &BluetoothState) -> Vec<String>`; `summary::bluetooth_title(label: BluetoothLabel) -> String`; `Overview::bluetooth: Entry<&'a BluetoothState>`
   - `tray::BLUETOOTH_MENU_ROWS: usize = 6`; `tray::bluetooth_icon(power: Power) -> &'static str`; `tray::bluetooth_look(label: BluetoothLabel) -> Look`
 
-- [ ] **Step 3.1: Write the failing tests.**
+- [x] **Step 3.1: Write the failing tests.**
 
 Append to `crates/core/tests/schedule.rs`:
 
@@ -1791,11 +1791,11 @@ fn the_bluetooth_item_is_an_icon_without_a_label_that_follows_the_power_state() 
 
 In `crates/daemon/tests/daemon_ipc.rs`, append `bluetooth = false\n` after `gpu = false\n` in `ALL_HIDDEN`, `CPU_SHOWN`, and the net-page config at line 679. Without it, those sessions would show a seventh item, which the tests do not expect.
 
-- [ ] **Step 3.2: Run and expect FAIL.**
+- [x] **Step 3.2: Run and expect FAIL.**
   - Commands: `cargo test -p statsbar-core --test schedule` and `cargo test -p statsbard --test app --test config --test summary --test tray`.
   - Expected: compile errors: no variant `ReaderId::Bluetooth`, no field `bluetooth` on `Items`, `BluetoothLabel` unresolved.
 
-- [ ] **Step 3.3: Implement.**
+- [x] **Step 3.3: Implement.**
 
 `crates/core/src/schedule.rs`: add `Bluetooth,` after `Gpu,` in `ReaderId`, then:
 
@@ -1974,7 +1974,7 @@ pub fn bluetooth_look(label: BluetoothLabel) -> Look {
             ReaderId::Bluetooth => return,
 ```
 
-- [ ] **Step 3.4: Run and expect PASS.**
+- [x] **Step 3.4: Run and expect PASS.**
   - Commands:
     - `cargo fmt`;
     - `cargo test -p statsbar-core --test schedule`;
@@ -1982,7 +1982,7 @@ pub fn bluetooth_look(label: BluetoothLabel) -> Look {
     - `cargo clippy --workspace --all-targets -- -D warnings`.
   - Expected: every test passes, and clippy is clean.
 
-- [ ] **Step 3.5:** Ready to commit: `crates/core/src/schedule.rs crates/core/tests/schedule.rs crates/daemon/src/{app,config,run,summary,tray}.rs crates/daemon/tests/{app,config,daemon_ipc,summary,tray}.rs` — "feat(daemon): add the Bluetooth item, its hub row and switch, never on the timer"
+- [x] **Step 3.5:** Ready to commit: `crates/core/src/schedule.rs crates/core/tests/schedule.rs crates/daemon/src/{app,config,run,summary,tray}.rs crates/daemon/tests/{app,config,daemon_ipc,summary,tray}.rs` — "feat(daemon): add the Bluetooth item, its hub row and switch, never on the timer"
 
 ---
 
@@ -2018,7 +2018,7 @@ pub fn bluetooth_look(label: BluetoothLabel) -> Look {
   - `Event::Bluetooth(BluetoothState)` (`{"type":"bluetooth","power":…,"devices":[…]}`)
   - `statsbar-panel --page bluetooth`
 
-- [ ] **Step 4.1: Write the failing tests.**
+- [x] **Step 4.1: Write the failing tests.**
 
 `crates/daemon/tests/protocol.rs`:
 - in `the_first_line_names_protocol_1`, change to `assert_eq!(PROTOCOL_VERSION, 4);` and `r#"{"protocol":4}"#`;
@@ -2421,11 +2421,11 @@ fn the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows() {
 }
 ```
 
-- [ ] **Step 4.2: Run and expect FAIL.**
+- [x] **Step 4.2: Run and expect FAIL.**
   - Commands: `cargo test -p statsbard --test protocol --test app_pages --test tray --test daemon_ipc` and `cargo test -p statsbar-panel --test cli`.
   - Expected: compile errors, `no variant Page::Bluetooth`.
 
-- [ ] **Step 4.3: Implement.**
+- [x] **Step 4.3: Implement.**
 
 `crates/core/src/ipc.rs`:
 - Add `use crate::bluetooth::BluetoothState;`.
@@ -2594,7 +2594,7 @@ fn the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows() {
 - `page_name`: `Page::Bluetooth => "bluetooth",`. `page_of_name`: `"bluetooth" => Some(Page::Bluetooth),`.
 - In the event match: `// Shown from Task 5 of Plan 07a.` / `Event::Bluetooth(_) => {}`. Task 5 replaces that line.
 
-- [ ] **Step 4.4: Run and expect PASS.**
+- [x] **Step 4.4: Run and expect PASS.**
   - Commands:
     - `cargo fmt`;
     - `cargo test -p statsbard --test protocol --test ipc --test ipc_accept_failure --test app_pages --test tray --test daemon_ipc`;
@@ -2602,7 +2602,7 @@ fn the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows() {
     - `cargo clippy --workspace --all-targets -- -D warnings`.
   - Expected: all pass, including `the_bluetooth_page_follows_bluez_without_a_restart_and_unsubscribes_when_closed` and `the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows`.
 
-- [ ] **Step 4.5:** Ready to commit:
+- [x] **Step 4.5:** Ready to commit:
   - Files: `crates/core/src/ipc.rs crates/daemon/src/{app,launch,pages,run}.rs crates/panel/src/{cli,window}.rs crates/daemon/tests/{protocol,ipc,ipc_accept_failure,app_pages,tray,daemon_ipc}.rs crates/panel/tests/{cli,link}.rs`
   - Message: "feat: serve the Bluetooth page over IPC v4 from BlueZ signals"
 
@@ -2636,7 +2636,7 @@ fn the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows() {
   - `view::bluetooth_view(state: &BluetoothState) -> BluetoothView`
   - `widgets::DevicesWidget { pub root: GtkBox }`, `DevicesWidget::new()`, `DevicesWidget::show(&self, rows: &[DeviceRow])`
 
-- [ ] **Step 5.1: Write the failing test.** Append to `crates/panel/tests/view.rs`, adding `use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};` and `BluetoothView, DeviceRow, bluetooth_view` to the `statsbar_panel::view` import:
+- [x] **Step 5.1: Write the failing test.** Append to `crates/panel/tests/view.rs`, adding `use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};` and `BluetoothView, DeviceRow, bluetooth_view` to the `statsbar_panel::view` import:
 
 ```rust
 fn connected(name: &str, icon: &str, battery_percent: Option<u8>) -> ConnectedDevice {
@@ -2718,11 +2718,11 @@ fn a_battery_just_above_the_low_mark_is_not_marked() {
 }
 ```
 
-- [ ] **Step 5.2: Run and expect FAIL.**
+- [x] **Step 5.2: Run and expect FAIL.**
   - Command: `cargo test -p statsbar-panel --test view`.
   - Expected: a compile error, `no bluetooth_view in view`.
 
-- [ ] **Step 5.3: Implement.**
+- [x] **Step 5.3: Implement.**
 
 `crates/panel/src/view.rs`: add `use statsbar_core::bluetooth::{BluetoothState, LOW_BATTERY_PERCENT, Power};`, then append:
 
@@ -2907,11 +2907,11 @@ impl BluetoothWidgets {
   Then add `bluetooth,` after `gpu,` in the `Panel { … }` literal.
 - In the event match, replace the Task 4 line with `Event::Bluetooth(state) => panel.bluetooth.show(&state),`.
 
-- [ ] **Step 5.4: Run and expect PASS.**
+- [x] **Step 5.4: Run and expect PASS.**
   - Commands: `cargo fmt`, `cargo test -p statsbar-panel`, and `cargo clippy -p statsbar-panel --all-targets -- -D warnings`.
   - Expected: all pass, and clippy is clean.
 
-- [ ] **Step 5.5:** Ready to commit: `crates/panel/src/{view,widgets,window}.rs crates/panel/tests/view.rs` — "feat(panel): add the Bluetooth page with connected devices and battery levels"
+- [x] **Step 5.5:** Ready to commit: `crates/panel/src/{view,widgets,window}.rs crates/panel/tests/view.rs` — "feat(panel): add the Bluetooth page with connected devices and battery levels"
 
 ---
 
@@ -2927,21 +2927,21 @@ impl BluetoothWidgets {
 - Consumes: the tray id `statsbar-bluetooth` (Task 3)
 - Produces: `PAGE_ITEM_IDS` containing `'statsbar-bluetooth'`
 
-- [ ] **Step 6.1: Write the failing test.** In `extension/tests/clicks.test.js`:
+- [x] **Step 6.1: Write the failing test.** In `extension/tests/clicks.test.js`:
   - rename the test at line 47 to `'the page items are all seven metric items'` and change the expected sorted ids to `['statsbar-battery', 'statsbar-bluetooth', 'statsbar-cpu', 'statsbar-fan', 'statsbar-gpu', 'statsbar-memory', 'statsbar-network']`;
   - add `'statsbar-bluetooth'` to the id lists of the primary-press loop (line 61) and of the secondary/middle-press loop (line 81).
 
-- [ ] **Step 6.2: Run and expect FAIL.**
+- [x] **Step 6.2: Run and expect FAIL.**
   - Command: `./scripts/check-extension.sh`.
   - Expected: the `ids` assertion fails, and `a primary press on statsbar-bluetooth …` reports `ignored` instead of `opened`.
 
-- [ ] **Step 6.3: Implement.** Add `'statsbar-bluetooth',` after `'statsbar-gpu',` in `PAGE_ITEM_IDS`.
+- [x] **Step 6.3: Implement.** Add `'statsbar-bluetooth',` after `'statsbar-gpu',` in `PAGE_ITEM_IDS`.
 
-- [ ] **Step 6.4: Run and expect PASS.**
+- [x] **Step 6.4: Run and expect PASS.**
   - Commands: `./scripts/check-extension.sh` and `./scripts/test-install-extension.sh`.
   - Expected: `clicks: all … passed`, `hooks: all 13 passed`, `install-extension: all passed`.
 
-- [ ] **Step 6.5:** Ready to commit: `extension/statsbar@matrixi.github.io/clicks.js extension/tests/clicks.test.js` — "feat(extension): open the Bluetooth page on a single left click"
+- [x] **Step 6.5:** Ready to commit: `extension/statsbar@matrixi.github.io/clicks.js extension/tests/clicks.test.js` — "feat(extension): open the Bluetooth page on a single left click"
 
 ---
 
@@ -2959,9 +2959,9 @@ impl BluetoothWidgets {
 
 **Interfaces:** none (RED: n/a — no executable behaviour, checked by the gate run and the evidence table below).
 
-- [ ] **Step 7.1: Gates.** Run `./scripts/check.sh`, then `cargo build --release -p statsbard -p statsbar-panel`, then `cargo tree -p statsbard -e normal | grep -iE 'gtk|gdk|tokio'`. Expected: exit 0, and 0 matching lines. Quote the test totals.
+- [x] **Step 7.1: Gates.** Run `./scripts/check.sh`, then `cargo build --release -p statsbard -p statsbar-panel`, then `cargo tree -p statsbard -e normal | grep -iE 'gtk|gdk|tokio'`. Expected: exit 0, and 0 matching lines. Quote the test totals.
 
-- [ ] **Step 7.2: Live run.** Run it with the user present, because it reconnects Bluetooth devices. Mirror [the Plan 06 run](../spikes/2026-12-05-06-gpu-e2e.md):
+- [x] **Step 7.2: Live run.** Run it with the user present, because it reconnects Bluetooth devices. Mirror [the Plan 06 run](../spikes/2026-12-05-06-gpu-e2e.md):
   - launch `target/release/statsbard` in `dbus-run-session` with the stand-in `StatusNotifierWatcher` and throwaway `XDG_RUNTIME_DIR`/`XDG_CONFIG_HOME`;
   - give it the **real** system bus, so BlueZ is real.
 
@@ -2975,13 +2975,13 @@ impl BluetoothWidgets {
   7. **Threads and PSS.** `ps -T -p <pid> -o tid=,comm=` and `grep Pss /proc/<pid>/smaps_rollup`, idle with Bluetooth shown and while watched.
   8. **Wayland single click.** After `./scripts/install-extension.sh` and a re-login, a left click on the Bluetooth icon opens the page. If the user does not re-login, report it as not run.
 
-- [ ] **Step 7.3: Write** `docs/spikes/2026-12-07-07a-bluetooth-e2e.md`, in the same shape as the Plan 06 note:
+- [x] **Step 7.3: Write** `docs/spikes/2026-12-07-07a-bluetooth-e2e.md`, in the same shape as the Plan 06 note:
   - the environment (kernel, GNOME, BlueZ 5.85, rustc, commit);
   - a Results table with an Expected and an Observed cell for each check in 7.2;
   - the Commands used;
   - every check not run, with the reason.
 
-- [ ] **Step 7.4: Update the roadmap.**
+- [x] **Step 7.4: Update the roadmap.**
   - The Plan 06 heading becomes `*(done, #14: …)*`.
   - Replace the Plan 07 section with two sections:
     - **Plan 07a — Bluetooth** *(written: `docs/plans/2026-12-07-rust-statsbar-07a-bluetooth.md`)*: its scope, tests, and evidence from the spike note.
@@ -2997,6 +2997,6 @@ impl BluetoothWidgets {
 
   Fix or report every finding, and repeat at most twice.
 
-- [ ] **Step 7.6: CI.** Check whether CI runs `daemon_ipc.rs` and `bluez.rs`. Both spawn `dbus-daemon`, which needs the `dbus-daemon` package on the runner: read `.github/workflows/*.yml` if present. If CI does not run them, the PR states it and quotes the local `./scripts/check.sh` totals.
+- [x] **Step 7.6: CI.** Check whether CI runs `daemon_ipc.rs` and `bluez.rs`. Both spawn `dbus-daemon`, which needs the `dbus-daemon` package on the runner: read `.github/workflows/*.yml` if present. If CI does not run them, the PR states it and quotes the local `./scripts/check.sh` totals.
 
-- [ ] **Step 7.7:** Ready to commit: `docs/spikes/2026-12-07-07a-bluetooth-e2e.md docs/plans/2026-11-16-rust-statsbar-roadmap.md docs/plans/2026-12-07-rust-statsbar-07a-bluetooth.md` — "docs: record the Plan 07a Bluetooth run and split Plan 07"
+- [x] **Step 7.7:** Ready to commit: `docs/spikes/2026-12-07-07a-bluetooth-e2e.md docs/plans/2026-11-16-rust-statsbar-roadmap.md docs/plans/2026-12-07-rust-statsbar-07a-bluetooth.md` — "docs: record the Plan 07a Bluetooth run and split Plan 07"
