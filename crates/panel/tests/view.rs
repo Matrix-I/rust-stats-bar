@@ -3,6 +3,7 @@
 use statsbar_core::battery::{
     AdapterInfo, BatteryFigures, BatteryIdentity, ChargeStatus, Estimate,
 };
+use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::gpu::EngineUsage;
@@ -16,9 +17,10 @@ use statsbar_core::network::{
 use statsbar_core::system::Thermal;
 use statsbar_core::throughput::Reading;
 use statsbar_panel::view::{
-    GPU_HISTORY_CAPACITY, GpuHistory, MISSING, QuitTarget, Row, Segment,
-    THROUGHPUT_HISTORY_CAPACITY, ThroughputHistory, Tone, battery_view, country_flag, cpu_view,
-    gpu_view, memory_view, network_view, pressure_tone, temperature_tone, thermal_tone, usage_tone,
+    BluetoothView, DeviceRow, GPU_HISTORY_CAPACITY, GpuHistory, MISSING, QuitTarget, Row, Segment,
+    THROUGHPUT_HISTORY_CAPACITY, ThroughputHistory, Tone, battery_view, bluetooth_view,
+    country_flag, cpu_view, gpu_view, memory_view, network_view, pressure_tone, temperature_tone,
+    thermal_tone, usage_tone,
 };
 
 const GIB: u64 = 1 << 30;
@@ -1117,4 +1119,82 @@ fn gpu_history_plot_points_anchor_newest_sample_at_right_edge() {
     assert!((points[2].1 - 0.0).abs() < 1e-6);
     assert!((points[1].1 - 28.0).abs() < 1e-6);
     assert!((points[0].1 - 56.0).abs() < 1e-6);
+}
+
+fn connected(name: &str, icon: &str, battery_percent: Option<u8>) -> ConnectedDevice {
+    ConnectedDevice {
+        address: "02:00:00:00:00:01".to_owned(),
+        name: name.to_owned(),
+        icon: icon.to_owned(),
+        battery_percent,
+    }
+}
+
+#[test]
+fn the_bluetooth_page_lists_devices_with_low_and_missing_batteries_marked() {
+    let state = BluetoothState {
+        power: Power::On,
+        devices: vec![
+            connected("HK Headset", "audio-headset-symbolic", None),
+            connected("Keyboard", "input-keyboard-symbolic", Some(20)),
+            connected("MX Anywhere 3", "input-mouse-symbolic", Some(60)),
+        ],
+    };
+    assert_eq!(
+        bluetooth_view(&state),
+        BluetoothView {
+            subtitle: "3 connected".to_owned(),
+            placeholder: None,
+            devices: vec![
+                DeviceRow {
+                    icon: "audio-headset-symbolic".to_owned(),
+                    name: "HK Headset".to_owned(),
+                    battery: MISSING.to_owned(),
+                    battery_tone: Some(Tone::Dim),
+                },
+                DeviceRow {
+                    icon: "input-keyboard-symbolic".to_owned(),
+                    name: "Keyboard".to_owned(),
+                    battery: "20%".to_owned(),
+                    battery_tone: Some(Tone::Bad),
+                },
+                DeviceRow {
+                    icon: "input-mouse-symbolic".to_owned(),
+                    name: "MX Anywhere 3".to_owned(),
+                    battery: "60%".to_owned(),
+                    battery_tone: None,
+                },
+            ],
+        }
+    );
+}
+
+#[test]
+fn an_empty_bluetooth_page_says_why() {
+    for (power, subtitle, placeholder) in [
+        (Power::On, "On", "No connected devices."),
+        (Power::Off, "Off", "Bluetooth is off."),
+        (
+            Power::Unavailable,
+            "Unavailable",
+            "No Bluetooth adapter, or BlueZ is not running.",
+        ),
+    ] {
+        let view = bluetooth_view(&BluetoothState {
+            power,
+            devices: Vec::new(),
+        });
+        assert_eq!(view.subtitle, subtitle, "{power:?}");
+        assert_eq!(view.placeholder, Some(placeholder), "{power:?}");
+        assert!(view.devices.is_empty());
+    }
+}
+
+#[test]
+fn a_battery_just_above_the_low_mark_is_not_marked() {
+    let view = bluetooth_view(&BluetoothState {
+        power: Power::On,
+        devices: vec![connected("Mouse", "input-mouse-symbolic", Some(21))],
+    });
+    assert_eq!(view.devices[0].battery_tone, None);
 }

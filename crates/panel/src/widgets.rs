@@ -10,7 +10,7 @@ use statsbar_core::format::fmt_rate;
 use statsbar_core::history::UsageHistory;
 
 use crate::view::{
-    Core, GPU_HISTORY_CAPACITY, ProcessRow, QuitTarget, Ring, Row, Segment,
+    Core, DeviceRow, GPU_HISTORY_CAPACITY, ProcessRow, QuitTarget, Ring, Row, Segment,
     THROUGHPUT_HISTORY_CAPACITY, ThroughputHistory, Tone,
 };
 
@@ -631,6 +631,66 @@ impl RowsWidget {
                 .dot
                 .set_opacity(if row.dot.is_some() { 1.0 } else { 0.0 });
             set_tone(&widget.dot, row.dot);
+        }
+    }
+}
+
+struct DeviceWidget {
+    root: GtkBox,
+    icon: gtk::Image,
+    name: Label,
+    battery: Label,
+}
+
+/// The Bluetooth page's device list: icon, name, battery. The list grows as needed; unused rows
+/// are hidden, not removed, as in `RowsWidget`.
+pub struct DevicesWidget {
+    pub root: GtkBox,
+    rows: RefCell<Vec<DeviceWidget>>,
+}
+
+impl DevicesWidget {
+    pub fn new() -> DevicesWidget {
+        DevicesWidget {
+            root: GtkBox::new(Orientation::Vertical, 10),
+            rows: RefCell::default(),
+        }
+    }
+
+    pub fn show(&self, rows: &[DeviceRow]) {
+        let mut widgets = self.rows.borrow_mut();
+        while widgets.len() < rows.len() {
+            let icon = gtk::Image::new();
+            icon.add_css_class("dim-label");
+            let name = Label::builder()
+                .xalign(0.0)
+                .hexpand(true)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            let battery = Label::builder().xalign(1.0).build();
+            battery.add_css_class("numeric");
+            let root = GtkBox::new(Orientation::Horizontal, 10);
+            root.append(&icon);
+            root.append(&name);
+            root.append(&battery);
+            self.root.append(&root);
+            widgets.push(DeviceWidget {
+                root,
+                icon,
+                name,
+                battery,
+            });
+        }
+        for (index, widget) in widgets.iter().enumerate() {
+            let Some(row) = rows.get(index) else {
+                widget.root.set_visible(false);
+                continue;
+            };
+            widget.root.set_visible(true);
+            widget.icon.set_icon_name(Some(&row.icon));
+            widget.name.set_label(&row.name);
+            widget.battery.set_label(&row.battery);
+            set_tone(&widget.battery, row.battery_tone);
         }
     }
 }

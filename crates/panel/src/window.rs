@@ -1,5 +1,5 @@
-//! The window: a CPU | Memory | Battery | Network | GPU switcher, the five pages, a Refresh
-//! footer, and an error page with Retry while the daemon cannot be reached. One window per
+//! The window: a CPU | Memory | Battery | Network | GPU | Bluetooth switcher, the six pages, a
+//! Refresh footer, and an error page with Retry while the daemon cannot be reached. One window per
 //! session: a second launch only brings it forward on the page it names.
 
 use std::cell::{Cell, RefCell};
@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{Align, Box as GtkBox, Label, Orientation, gio, glib};
+use statsbar_core::bluetooth::BluetoothState;
 use statsbar_core::ipc::{
     BatteryPage, CpuPage, Event, GpuPage, MemoryPage, NetworkPage, Page, Request,
 };
@@ -18,12 +19,12 @@ use crate::cli;
 use crate::link::{Incoming, Link, LinkError, socket_path};
 use crate::quit::quit;
 use crate::view::{
-    GpuHistory, QuitTarget, ThroughputHistory, battery_view, cpu_view, gpu_view, memory_view,
-    network_view,
+    GpuHistory, QuitTarget, ThroughputHistory, battery_view, bluetooth_view, cpu_view, gpu_view,
+    memory_view, network_view,
 };
 use crate::widgets::{
-    BarWidget, CoresWidget, HistoryChartWidget, ProcessesWidget, RingWidget, RowsWidget,
-    SparklineWidget, section, tone_css,
+    BarWidget, CoresWidget, DevicesWidget, HistoryChartWidget, ProcessesWidget, RingWidget,
+    RowsWidget, SparklineWidget, section, tone_css,
 };
 
 /// The D-Bus name GTK uses to find a running panel; a second launch hands it its arguments.
@@ -511,6 +512,42 @@ impl GpuWidgets {
     }
 }
 
+struct BluetoothWidgets {
+    stack: gtk::Stack,
+    subtitle: Label,
+    placeholder: Label,
+    devices: DevicesWidget,
+}
+
+impl BluetoothWidgets {
+    fn new() -> BluetoothWidgets {
+        let content = page_box();
+        let subtitle = subtitle_label();
+        let placeholder = Label::builder().halign(Align::Center).wrap(true).build();
+        placeholder.add_css_class("dim-label");
+        let devices = DevicesWidget::new();
+        content.append(&subtitle);
+        content.append(&section("Connected Devices"));
+        content.append(&placeholder);
+        content.append(&devices.root);
+        BluetoothWidgets {
+            stack: waiting_stack(&content),
+            subtitle,
+            placeholder,
+            devices,
+        }
+    }
+
+    fn show(&self, state: &BluetoothState) {
+        let view = bluetooth_view(state);
+        self.subtitle.set_label(&view.subtitle);
+        self.placeholder.set_visible(view.placeholder.is_some());
+        self.placeholder.set_label(view.placeholder.unwrap_or(""));
+        self.devices.show(&view.devices);
+        self.stack.set_visible_child_name("content");
+    }
+}
+
 struct Panel {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
@@ -525,6 +562,7 @@ struct Panel {
     battery: BatteryWidgets,
     network: NetworkWidgets,
     gpu: GpuWidgets,
+    bluetooth: BluetoothWidgets,
     link: RefCell<Option<Link>>,
     /// Raised by each connection attempt, so the events of an older one are ignored.
     generation: Cell<u64>,
@@ -547,6 +585,7 @@ impl Panel {
             let battery = BatteryWidgets::new();
             let network = NetworkWidgets::new();
             let gpu = GpuWidgets::new();
+            let bluetooth = BluetoothWidgets::new();
             let pages = adw::ViewStack::new();
             pages.add_titled_with_icon(
                 &scrolled(&cpu.stack),
@@ -577,6 +616,12 @@ impl Panel {
                 Some(page_name(Page::Gpu)),
                 "GPU",
                 "video-display-symbolic",
+            );
+            pages.add_titled_with_icon(
+                &scrolled(&bluetooth.stack),
+                Some(page_name(Page::Bluetooth)),
+                "Bluetooth",
+                "bluetooth-active-symbolic",
             );
             let retry = gtk::Button::builder()
                 .label("Retry")
@@ -654,6 +699,7 @@ impl Panel {
                 battery,
                 network,
                 gpu,
+                bluetooth,
                 link: RefCell::new(None),
                 generation: Cell::new(0),
                 connecting: Cell::new(false),
@@ -734,8 +780,7 @@ impl Panel {
                     Event::Battery(page) => panel.battery.show(&page),
                     Event::Network(page) => panel.network.show(&page),
                     Event::Gpu(page) => panel.gpu.show(&page),
-                    // Shown from Task 5 of Plan 07a.
-                    Event::Bluetooth(_) => {}
+                    Event::Bluetooth(state) => panel.bluetooth.show(&state),
                     // The reader turns an error line into `Closed`.
                     Event::Error { .. } => {}
                 }
