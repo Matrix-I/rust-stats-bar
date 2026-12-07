@@ -538,3 +538,66 @@ fn a_bluez_that_does_not_answer_in_time_is_an_error() {
         }
     });
 }
+
+#[test]
+fn a_discovery_burst_while_reading_does_not_stall_the_connection() {
+    let (_bus, address) = private_bus();
+    async_io::block_on(async {
+        let client = zbus::connection::Builder::address(address.as_str())
+            .expect("an address")
+            .internal_executor(false)
+            .build()
+            .await
+            .expect("connect");
+        let work = async {
+            let bluez = mock_bluez::serve(&address, TEST_DEST).await.expect("serve");
+            let mut watch = BluetoothWatch::start_at(&client, TEST_DEST)
+                .await
+                .expect("subscribe");
+
+            for rssi in 0..200i16 {
+                bluez
+                    .emit_signal(
+                        None::<&str>,
+                        MOUSE,
+                        "org.freedesktop.DBus.Properties",
+                        "PropertiesChanged",
+                        &(
+                            "org.bluez.Device1",
+                            HashMap::from([("RSSI", Value::from(-90 + (rssi % 40)))]),
+                            Vec::<&str>::new(),
+                        ),
+                    )
+                    .await
+                    .expect("emit RSSI");
+            }
+
+            let state = watch
+                .read_with_timeout(&client, Duration::from_secs(2))
+                .await
+                .expect("read must not stall behind unpolled discovery signals");
+            assert_eq!(state.power, Power::On);
+            assert_eq!(state.devices.len(), 1);
+            assert_eq!(state.devices[0].name, "MX Anywhere 3");
+
+            let woke = future::or(
+                async {
+                    watch.next_change().await;
+                    true
+                },
+                async {
+                    async_io::Timer::after(Duration::from_millis(200)).await;
+                    false
+                },
+            )
+            .await;
+            assert!(!woke, "RSSI-only burst must not wake the watch");
+        };
+        let drive = async {
+            loop {
+                client.executor().tick().await;
+            }
+        };
+        future::or(work, drive).await;
+    });
+}

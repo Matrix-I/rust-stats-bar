@@ -64,6 +64,14 @@ async fn bounded<T>(
     .await
 }
 
+/// Polls `events` before `timer`, so a zero-wait timer never starves a ready event.
+async fn race_events_before_timer<T>(
+    events: impl Future<Output = T>,
+    timer: impl Future<Output = T>,
+) -> T {
+    future::or(events, timer).await
+}
+
 fn elapsed_nanos(start: Instant) -> u64 {
     u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
@@ -351,12 +359,11 @@ impl Daemon {
         let mut bluetooth: Option<BluetoothWatch> = None;
         let start = Instant::now();
         loop {
-            let now = elapsed_nanos(start);
             self.sync_pages();
             self.launcher.reap();
-            self.sync_bluetooth(&mut bluetooth, system, now).await;
-            for id in self.app.due(now) {
-                self.sample(id, now, nm.as_ref(), system).await;
+            self.sync_bluetooth(&mut bluetooth, system, start).await;
+            for id in self.app.due(elapsed_nanos(start)) {
+                self.sample(id, start, nm.as_ref(), system).await;
             }
             self.refresh_hub().await;
 
@@ -421,22 +428,19 @@ impl Daemon {
                 }
             };
 
-            // Bound first, so the futures (and their borrows of `profiles`, `nm`, `bluetooth`,
-            // `server`, and `worker`) are gone before the arms below change any of them.
-            let wake = future::or(
-                timer,
+            let events = future::or(
+                command,
                 future::or(
-                    command,
+                    profile,
                     future::or(
-                        profile,
-                        future::or(
-                            panel,
-                            future::or(net_watch, future::or(bt_watch, worker_done)),
-                        ),
+                        panel,
+                        future::or(net_watch, future::or(bt_watch, worker_done)),
                     ),
                 ),
-            )
-            .await;
+            );
+            // Bound first, so the futures (and their borrows of `profiles`, `nm`, `bluetooth`,
+            // `server`, and `worker`) are gone before the arms below change any of them.
+            let wake = race_events_before_timer(events, timer).await;
             match wake {
                 Wake::Timer => {}
                 Wake::Command(Command::Quit) | Wake::CommandsClosed => break,
@@ -469,8 +473,7 @@ impl Daemon {
                     self.handle_network_change(None, None, elapsed_nanos(start));
                 }
                 Wake::BluetoothChanged => {
-                    let now = elapsed_nanos(start);
-                    self.read_bluetooth(bluetooth.as_ref(), system, now).await;
+                    self.read_bluetooth(bluetooth.as_ref(), system, start).await;
                 }
                 Wake::BluetoothEnded => {
                     eprintln!("statsbard: BlueZ updates ended");
@@ -529,11 +532,11 @@ impl Daemon {
         &mut self,
         watch: &mut Option<BluetoothWatch>,
         system: Option<&zbus::Connection>,
-        now: u64,
+        start: Instant,
     ) {
         let id = ReaderId::Bluetooth;
         if !self.app.is_read(id) {
-            // Dropping the streams removes their match rules from the bus.
+            // Dropping the watch cancels its drainers and removes its match rules from the bus.
             *watch = None;
             return;
         }
@@ -553,11 +556,11 @@ impl Daemon {
                     }
                 }
             }
-            self.read_bluetooth(watch.as_ref(), system, now).await;
+            self.read_bluetooth(watch.as_ref(), system, start).await;
         } else if self.server.watched(Page::Bluetooth)
             && self.published[page_slot(Page::Bluetooth)].is_none()
         {
-            self.publish(Page::Bluetooth, now);
+            self.publish(Page::Bluetooth, elapsed_nanos(start));
         }
     }
 
@@ -567,7 +570,7 @@ impl Daemon {
         &mut self,
         watch: Option<&BluetoothWatch>,
         system: Option<&zbus::Connection>,
-        now: u64,
+        start: Instant,
     ) {
         let state = match (watch, system) {
             (Some(watch), Some(connection)) => match watch.read(connection).await {
@@ -585,7 +588,7 @@ impl Daemon {
             },
             _ => BluetoothState::unavailable(),
         };
-        self.show_bluetooth(now, state).await;
+        self.show_bluetooth(elapsed_nanos(start), state).await;
     }
 
     async fn show_bluetooth(&mut self, now: u64, state: BluetoothState) {
@@ -598,7 +601,7 @@ impl Daemon {
     async fn sample(
         &mut self,
         id: ReaderId,
-        now: u64,
+        start: Instant,
         nm: Option<&NetworkWatch>,
         system: Option<&zbus::Connection>,
     ) {
@@ -607,9 +610,10 @@ impl Daemon {
                 let (primary, info) = watch.read_state(conn).await;
                 self.nm_info = info;
                 let iface = self.nm_info.as_ref().map(|i| i.interface.clone());
-                self.handle_network_change(primary, iface, now);
+                self.handle_network_change(primary, iface, elapsed_nanos(start));
             }
         }
+        let now = elapsed_nanos(start);
         let root = &self.files.root;
         let readers = &mut self.readers;
         let app = &mut self.app;
@@ -1016,10 +1020,12 @@ fn network_reading(
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use statsbar_core::network::{ConnectionKind, NetworkInfo};
     use statsbar_core::throughput::Reading;
 
-    use super::{network_identity_changed, network_reading};
+    use super::{network_identity_changed, network_reading, race_events_before_timer};
     use crate::app::NetworkStatus;
 
     fn info_for(interface: &str) -> NetworkInfo {
@@ -1107,5 +1113,20 @@ mod tests {
             None
         ));
         assert!(!network_identity_changed(None, None, None, None));
+    }
+
+    #[test]
+    fn ready_events_are_polled_before_a_zero_wait_timer() {
+        let (tx, rx) = async_channel::bounded::<&'static str>(1);
+        tx.try_send("event").expect("channel has capacity");
+
+        let winner = async_io::block_on(race_events_before_timer(
+            async { rx.recv().await.expect("event queued") },
+            async {
+                async_io::Timer::after(Duration::ZERO).await;
+                "timer"
+            },
+        ));
+        assert_eq!(winner, "event");
     }
 }

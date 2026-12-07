@@ -4,16 +4,16 @@
 //! an adapter, device or battery, or BlueZ starting or stopping. Each burst of them is answered
 //! with one fresh read, so no state is ever patched from a signal body.
 //!
-//! The streams live on the daemon's system connection, whose executor the main loop ticks. zbus
-//! holds back that connection's socket reader while a stream's queue is full, so the loop must
-//! keep calling `next_change`, and drop the watch as soon as nothing shows Bluetooth.
+//! The streams live on the daemon's system connection, whose executor the main loop ticks. Each
+//! stream is drained on that executor into a 1-slot coalescing channel so an unpolled watch never
+//! fills a stream queue and stalls zbus's shared socket reader; dropping the watch cancels the
+//! drainers and removes its match rules from the bus.
 
 use std::collections::HashMap;
 use std::io;
 use std::time::Duration;
 
 use async_io::Timer;
-use futures_lite::stream::BoxedLocal;
 use futures_lite::{StreamExt, future};
 use statsbar_core::bluetooth::{Adapter, BluetoothState, Device};
 use zbus::fdo::{ManagedObjects, ObjectManagerProxy};
@@ -32,8 +32,8 @@ const PROPERTIES_IFACE: &str = "org.freedesktop.DBus.Properties";
 const BUS_NAME: &str = "org.freedesktop.DBus";
 /// A BlueZ that does not answer within this reads as unavailable, as NetworkManager's reads do.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(2);
-/// Signals queued per rule. One is enough to trigger a read, and 64 absorbs short discovery
-/// bursts before the loop drains them.
+/// Signals queued per rule before the executor's drainer task pulls them into the 1-slot
+/// coalescing channel.
 const MAX_QUEUED: usize = 64;
 /// BlueZ discovery broadcasts these on `org.bluez.Device1` for every nearby beacon. None of them
 /// affects the connected device list or battery levels.
@@ -180,11 +180,12 @@ pub fn parse_objects(objects: &ManagedObjects) -> (Vec<Adapter>, Vec<Device>) {
     (adapters, devices)
 }
 
-/// A subscription to BlueZ's changes. Dropping it removes its match rules from the bus.
+/// A subscription to BlueZ's changes. Dropping it cancels its drainers and removes its match rules
+/// from the bus.
 pub struct BluetoothWatch {
     destination: &'static str,
-    /// Local: the daemon's loop is single-threaded, so the streams need not be `Send`.
-    changes: BoxedLocal<zbus::Result<Message>>,
+    changes: async_channel::Receiver<()>,
+    _drainers: Vec<zbus::Task<()>>,
 }
 
 impl BluetoothWatch {
@@ -198,38 +199,45 @@ impl BluetoothWatch {
         connection: &zbus::Connection,
         destination: &'static str,
     ) -> zbus::Result<BluetoothWatch> {
-        let mut changes: Option<BoxedLocal<zbus::Result<Message>>> = None;
-        for rule in rules(destination)? {
-            let stream = MessageStream::for_match_rule(rule, connection, Some(MAX_QUEUED)).await?;
-            changes = Some(match changes {
-                None => stream.boxed_local(),
-                Some(earlier) => earlier.or(stream).boxed_local(),
-            });
+        let (tx, rx) = async_channel::bounded::<()>(1);
+        let rules = rules(destination)?;
+        let mut drainers = Vec::with_capacity(rules.len());
+        for rule in rules {
+            let mut stream =
+                MessageStream::for_match_rule(rule, connection, Some(MAX_QUEUED)).await?;
+            let tx = tx.clone();
+            drainers.push(connection.executor().spawn(
+                async move {
+                    while let Some(item) = stream.next().await {
+                        let relevant = match item {
+                            Ok(message) => is_relevant(&message),
+                            Err(_) => true,
+                        };
+                        if relevant
+                            && matches!(
+                                tx.try_send(()),
+                                Err(async_channel::TrySendError::Closed(()))
+                            )
+                        {
+                            break;
+                        }
+                    }
+                },
+                "statsbar-bluez-drain",
+            ));
         }
-        let changes = changes
-            .ok_or_else(|| zbus::Error::from(io::Error::other("no BlueZ match rule was built")))?;
         Ok(BluetoothWatch {
             destination,
-            changes,
+            changes: rx,
+            _drainers: drainers,
         })
     }
 
-    /// Waits for a relevant change (dropping advertising-only `Device1` `PropertiesChanged`
-    /// signals), then takes every change already queued with it, so one read answers a burst.
-    /// A stream error counts as relevant. `None` once the subscription has ended, which only
-    /// happens when the connection does.
+    /// Waits for a relevant change (advertising-only `Device1` `PropertiesChanged` signals are
+    /// filtered out by the drainers, and bursts coalesce into a single wakeup). `None` once the
+    /// subscription has ended, which only happens when the connection does.
     pub async fn next_change(&mut self) -> Option<()> {
-        loop {
-            let item = self.changes.next().await?;
-            let relevant = match item {
-                Ok(message) => is_relevant(&message),
-                Err(_) => true,
-            };
-            if relevant {
-                while let Some(Some(_)) = future::poll_once(self.changes.next()).await {}
-                return Some(());
-            }
-        }
+        self.changes.recv().await.ok()
     }
 
     pub async fn read(&self, connection: &zbus::Connection) -> zbus::Result<BluetoothState> {
