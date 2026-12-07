@@ -1,6 +1,7 @@
 //! The wire format shared with `statsbar-panel`. It lives here because `statsbar-core` may not
 //! take `serde_json`, not even for its tests.
 
+use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::gpu::EngineUsage;
 use statsbar_core::ipc::{
@@ -25,8 +26,8 @@ fn json<T: serde::Serialize>(value: &T) -> String {
 
 #[test]
 fn the_first_line_names_protocol_1() {
-    assert_eq!(PROTOCOL_VERSION, 3);
-    assert_eq!(json(&Hello::current()), r#"{"protocol":3}"#);
+    assert_eq!(PROTOCOL_VERSION, 4);
+    assert_eq!(json(&Hello::current()), r#"{"protocol":4}"#);
 }
 
 #[test]
@@ -132,7 +133,7 @@ fn errors_have_these_exact_reasons() {
 
 #[test]
 fn unknown_fields_are_ignored() {
-    let hello: Hello = serde_json::from_str(r#"{"protocol":3,"client":"x"}"#).expect("parses");
+    let hello: Hello = serde_json::from_str(r#"{"protocol":4,"client":"x"}"#).expect("parses");
     assert_eq!(hello, Hello::current());
     let request: Request =
         serde_json::from_str(r#"{"type":"refresh","later":true}"#).expect("parses");
@@ -281,5 +282,38 @@ fn gpu_page_round_trips_and_ignores_unknown_fields() {
             minimal.memory_bytes,
         ),
         (None, None, None, None, None, 0)
+    );
+}
+
+#[test]
+fn a_bluetooth_event_has_this_exact_line() {
+    let subscribe = Request::Subscribe {
+        page: Page::Bluetooth,
+    };
+    assert_eq!(
+        json(&subscribe),
+        r#"{"type":"subscribe","page":"bluetooth"}"#
+    );
+    let event = Event::Bluetooth(BluetoothState {
+        power: Power::On,
+        devices: vec![ConnectedDevice {
+            address: "02:00:00:00:00:01".to_owned(),
+            name: "MX Anywhere 3".to_owned(),
+            icon: "input-mouse-symbolic".to_owned(),
+            battery_percent: Some(60),
+        }],
+    });
+    let line = r#"{"type":"bluetooth","power":"on","devices":[{"address":"02:00:00:00:00:01","name":"MX Anywhere 3","icon":"input-mouse-symbolic","battery_percent":60}]}"#;
+    assert_eq!(json(&event), line);
+    assert_eq!(serde_json::from_str::<Event>(line).expect("parses"), event);
+    let off: Event =
+        serde_json::from_str(r#"{"type":"bluetooth","power":"off","devices":[],"later":1}"#)
+            .expect("unknown fields are ignored");
+    assert_eq!(
+        off,
+        Event::Bluetooth(BluetoothState {
+            power: Power::Off,
+            devices: Vec::new(),
+        })
     );
 }

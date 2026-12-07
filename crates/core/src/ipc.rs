@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::battery::{AdapterInfo, BatteryFigures, BatteryIdentity};
+use crate::bluetooth::BluetoothState;
 use crate::cpu::CpuLoad;
 use crate::fan::FanSpeed;
 use crate::gpu::EngineUsage;
@@ -15,7 +16,7 @@ use crate::network::{NetworkInfo, PingStats, PublicIp};
 use crate::system::Thermal;
 use crate::throughput::Reading;
 
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hello {
@@ -38,6 +39,7 @@ pub enum Page {
     Battery,
     Network,
     Gpu,
+    Bluetooth,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +62,7 @@ pub enum Event {
     Battery(BatteryPage),
     Network(NetworkPage),
     Gpu(GpuPage),
+    Bluetooth(BluetoothState),
     /// The last line before the daemon closes a connection for a protocol reason. A connection
     /// it drops for its uid, a stalled reader or a failed write gets none.
     Error {

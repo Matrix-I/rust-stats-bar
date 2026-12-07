@@ -28,12 +28,13 @@ pub const READERS: [ReaderId; 7] = [
 ];
 
 /// Every page the panel can open.
-pub const PAGES: [Page; 5] = [
+pub const PAGES: [Page; 6] = [
     Page::Cpu,
     Page::Memory,
     Page::Battery,
     Page::Network,
     Page::Gpu,
+    Page::Bluetooth,
 ];
 
 /// A refresh sooner than this after the last read is ignored: the next read is under a second
@@ -48,6 +49,7 @@ pub fn readers_of(page: Page) -> &'static [ReaderId] {
         Page::Battery => &[ReaderId::Battery, ReaderId::Fan],
         Page::Network => &[ReaderId::Network],
         Page::Gpu => &[ReaderId::Gpu],
+        Page::Bluetooth => &[ReaderId::Bluetooth],
     }
 }
 
@@ -59,7 +61,7 @@ pub fn pages_for_reader(id: ReaderId) -> &'static [Page] {
         ReaderId::Battery | ReaderId::Fan => &[Page::Battery],
         ReaderId::Network => &[Page::Network],
         ReaderId::Gpu => &[Page::Gpu],
-        ReaderId::Bluetooth => &[],
+        ReaderId::Bluetooth => &[Page::Bluetooth],
     }
 }
 
@@ -71,7 +73,7 @@ pub fn menu_page_of(id: ReaderId) -> Option<Page> {
         ReaderId::Battery | ReaderId::Fan => Some(Page::Battery),
         ReaderId::Network => Some(Page::Network),
         ReaderId::Gpu => Some(Page::Gpu),
-        ReaderId::Bluetooth => None,
+        ReaderId::Bluetooth => Some(Page::Bluetooth),
     }
 }
 

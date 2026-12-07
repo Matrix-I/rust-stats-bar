@@ -13,7 +13,7 @@ use statsbar_panel::link::{Closed, Incoming, Link, LinkError, MAX_EVENT_BYTES, s
 
 /// Only fails a hung test; nothing waits for it to pass.
 const LIMIT: Duration = Duration::from_secs(10);
-const HELLO: &str = "{\"protocol\":3}\n";
+const HELLO: &str = "{\"protocol\":4}\n";
 
 struct Dir(PathBuf);
 

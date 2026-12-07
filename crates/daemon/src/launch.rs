@@ -83,5 +83,6 @@ fn page_arg(page: Page) -> &'static str {
         Page::Battery => "battery",
         Page::Network => "network",
         Page::Gpu => "gpu",
+        Page::Bluetooth => "bluetooth",
     }
 }

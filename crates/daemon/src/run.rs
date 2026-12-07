@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender, WeakSender};
 use futures_lite::{StreamExt, future};
 use ksni::{Handle, TrayMethods};
+use statsbar_core::bluetooth::{BluetoothState, Power};
 use statsbar_core::ipc::{Event, GpuPage, Page};
 use statsbar_core::network::NetworkInfo;
 use statsbar_core::schedule::ReaderId;
@@ -23,7 +24,10 @@ use statsbar_readers::gpu::GpuReader;
 use statsbar_readers::memory::MemoryReader;
 use statsbar_readers::network::{InterfaceCounters, NetworkReader};
 
-use crate::app::{App, Command, NetworkStatus, PAGES, READERS, pages_for_reader, readers_of, slot};
+use crate::app::{
+    App, BluetoothLabel, Command, NetworkStatus, PAGES, READERS, pages_for_reader, readers_of, slot,
+};
+use crate::bluez::BluetoothWatch;
 use crate::config::Items;
 use crate::ipc::{Change, Options, Server};
 use crate::launch::Launcher;
@@ -31,7 +35,9 @@ use crate::nm::NetworkWatch;
 use crate::pages::{Pages, System};
 use crate::power::{ProfileWatch, is_power_saver};
 use crate::public_ip::Endpoints;
-use crate::tray::{Hub, Look, MetricItem, battery_look, network_look, percent_look};
+use crate::tray::{
+    Hub, Look, MetricItem, battery_look, bluetooth_look, network_look, percent_look,
+};
 use crate::worker::{Worker, WorkerResult};
 use crate::{autostart, config, paths, summary};
 
@@ -209,6 +215,8 @@ enum Wake {
     Panel(Change),
     NetworkChanged,
     NetworkEnded,
+    BluetoothChanged,
+    BluetoothEnded,
     Worker(WorkerResult),
 }
 
@@ -227,7 +235,7 @@ struct Daemon {
     server: Server,
     pages: Pages,
     /// Each page as last published, indexed by `page_slot`, for a watcher that joins later.
-    published: [Option<Event>; 5],
+    published: [Option<Event>; 6],
     worker: Worker,
     nm_active: bool,
     nm_info: Option<NetworkInfo>,
@@ -242,6 +250,7 @@ fn page_slot(page: Page) -> usize {
         Page::Battery => 2,
         Page::Network => 3,
         Page::Gpu => 4,
+        Page::Bluetooth => 5,
     }
 }
 
@@ -339,11 +348,13 @@ impl Daemon {
             None => None,
         };
 
+        let mut bluetooth: Option<BluetoothWatch> = None;
         let start = Instant::now();
         loop {
             let now = elapsed_nanos(start);
             self.sync_pages();
             self.launcher.reap();
+            self.sync_bluetooth(&mut bluetooth, system, now).await;
             for id in self.app.due(now) {
                 self.sample(id, now, nm.as_ref(), system).await;
             }
@@ -394,6 +405,15 @@ impl Daemon {
                     None => Wake::NetworkEnded,
                 }
             };
+            let bt_watch = async {
+                let Some(watch) = bluetooth.as_mut() else {
+                    return future::pending().await;
+                };
+                match watch.next_change().await {
+                    Some(()) => Wake::BluetoothChanged,
+                    None => Wake::BluetoothEnded,
+                }
+            };
             let worker_done = async {
                 match worker.recv().await {
                     Some(result) => Wake::Worker(result),
@@ -401,15 +421,18 @@ impl Daemon {
                 }
             };
 
-            // Bound first, so the futures (and their borrows of `profiles`, `nm`, `server`,
-            // and `worker`) are gone before the arms below change any of them.
+            // Bound first, so the futures (and their borrows of `profiles`, `nm`, `bluetooth`,
+            // `server`, and `worker`) are gone before the arms below change any of them.
             let wake = future::or(
                 timer,
                 future::or(
                     command,
                     future::or(
                         profile,
-                        future::or(panel, future::or(net_watch, worker_done)),
+                        future::or(
+                            panel,
+                            future::or(net_watch, future::or(bt_watch, worker_done)),
+                        ),
                     ),
                 ),
             )
@@ -444,6 +467,16 @@ impl Daemon {
                     self.nm_info = None;
                     self.readers.close(ReaderId::Network);
                     self.handle_network_change(None, None, elapsed_nanos(start));
+                }
+                Wake::BluetoothChanged => {
+                    let now = elapsed_nanos(start);
+                    self.read_bluetooth(bluetooth.as_ref(), system, now).await;
+                }
+                Wake::BluetoothEnded => {
+                    eprintln!("statsbard: BlueZ updates ended");
+                    bluetooth = None;
+                    self.show_bluetooth(elapsed_nanos(start), BluetoothState::unavailable())
+                        .await;
                 }
                 Wake::Worker(result) => {
                     let now = elapsed_nanos(start);
@@ -486,6 +519,79 @@ impl Daemon {
         if self.server.watched(Page::Network) {
             self.publish(Page::Network, now);
         }
+    }
+
+    /// Holds the BlueZ subscription exactly while the Bluetooth item is shown or its page is
+    /// watched, and reads when nothing has been read since it became needed: at start, on show,
+    /// on a hidden item's page opening, after a Refresh. A shown item's page opens on what the
+    /// item already knows; nothing changes until BlueZ says so.
+    async fn sync_bluetooth(
+        &mut self,
+        watch: &mut Option<BluetoothWatch>,
+        system: Option<&zbus::Connection>,
+        now: u64,
+    ) {
+        let id = ReaderId::Bluetooth;
+        if !self.app.is_read(id) {
+            // Dropping the streams removes their match rules from the bus.
+            *watch = None;
+            return;
+        }
+        if self.app.bluetooth_needs_read() {
+            if watch.is_none() {
+                if let Some(connection) = system {
+                    match bounded(
+                        "BlueZ watch",
+                        SETUP_TIMEOUT,
+                        BluetoothWatch::start(connection),
+                    )
+                    .await
+                    {
+                        Ok(Ok(started)) => *watch = Some(started),
+                        Ok(Err(error)) => eprintln!("statsbard: watching BlueZ failed: {error}"),
+                        Err(error) => eprintln!("statsbard: {error}"),
+                    }
+                }
+            }
+            self.read_bluetooth(watch.as_ref(), system, now).await;
+        } else if self.server.watched(Page::Bluetooth)
+            && self.published[page_slot(Page::Bluetooth)].is_none()
+        {
+            self.publish(Page::Bluetooth, now);
+        }
+    }
+
+    /// BlueZ's state now, or `Unavailable` without a bus, a watch or an answer. A failure is
+    /// logged once per outage: an absent BlueZ stays `Unavailable` until it appears.
+    async fn read_bluetooth(
+        &mut self,
+        watch: Option<&BluetoothWatch>,
+        system: Option<&zbus::Connection>,
+        now: u64,
+    ) {
+        let state = match (watch, system) {
+            (Some(watch), Some(connection)) => match watch.read(connection).await {
+                Ok(state) => state,
+                Err(error) => {
+                    if self
+                        .app
+                        .bluetooth()
+                        .is_none_or(|known| known.power != Power::Unavailable)
+                    {
+                        eprintln!("statsbard: reading BlueZ failed: {error}");
+                    }
+                    BluetoothState::unavailable()
+                }
+            },
+            _ => BluetoothState::unavailable(),
+        };
+        self.show_bluetooth(now, state).await;
+    }
+
+    async fn show_bluetooth(&mut self, now: u64, state: BluetoothState) {
+        let redraw = self.app.record_bluetooth(now, state).map(bluetooth_look);
+        self.refresh_item(ReaderId::Bluetooth, redraw).await;
+        self.publish(Page::Bluetooth, now);
     }
 
     /// Reads one metric, records it, and redraws its item.
@@ -704,6 +810,12 @@ impl Daemon {
                     Vec::new(),
                 )
             }
+            Page::Bluetooth => {
+                let Some(state) = self.app.bluetooth() else {
+                    return;
+                };
+                (Event::Bluetooth(state.clone()), Vec::new())
+            }
         };
         for (what, error) in problems {
             eprintln!("statsbard: reading {what} for the {page:?} page failed: {error}");
@@ -805,7 +917,18 @@ impl Daemon {
         )
         .await
         {
-            Ok(Ok(handle)) => self.items[slot(id)] = Some(handle),
+            Ok(Ok(handle)) => {
+                self.items[slot(id)] = Some(handle);
+                if id == ReaderId::Bluetooth {
+                    if let Some(look) = self
+                        .app
+                        .bluetooth()
+                        .map(|state| bluetooth_look(BluetoothLabel::of(state)))
+                    {
+                        self.refresh_item(id, Some(look)).await;
+                    }
+                }
+            }
             Ok(Err(error)) => eprintln!("statsbard: showing {id:?} failed: {error}"),
             Err(error) => eprintln!("statsbard: {error}"),
         }

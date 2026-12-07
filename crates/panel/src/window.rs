@@ -43,6 +43,7 @@ fn page_name(page: Page) -> &'static str {
         Page::Battery => "battery",
         Page::Network => "network",
         Page::Gpu => "gpu",
+        Page::Bluetooth => "bluetooth",
     }
 }
 
@@ -53,6 +54,7 @@ fn page_of_name(name: &str) -> Option<Page> {
         "battery" => Some(Page::Battery),
         "network" => Some(Page::Network),
         "gpu" => Some(Page::Gpu),
+        "bluetooth" => Some(Page::Bluetooth),
         _ => None,
     }
 }
@@ -732,6 +734,8 @@ impl Panel {
                     Event::Battery(page) => panel.battery.show(&page),
                     Event::Network(page) => panel.network.show(&page),
                     Event::Gpu(page) => panel.gpu.show(&page),
+                    // Shown from Task 5 of Plan 07a.
+                    Event::Bluetooth(_) => {}
                     // The reader turns an error line into `Closed`.
                     Event::Error { .. } => {}
                 }

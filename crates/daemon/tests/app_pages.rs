@@ -3,7 +3,7 @@
 use statsbar_core::cpu::CoreTicks;
 use statsbar_core::ipc::Page;
 use statsbar_core::memory::MemInfo;
-use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Gpu, Memory, Network};
+use statsbar_core::schedule::ReaderId::{self, Battery, Bluetooth, Cpu, Fan, Gpu, Memory, Network};
 use statsbard::app::{App, READERS, menu_page_of, pages_for_reader, readers_of};
 use statsbard::config::{Config, Items};
 use statsbard::summary;
@@ -48,12 +48,14 @@ fn each_page_has_its_readers() {
     assert_eq!(readers_of(Page::Battery), &[Battery, Fan]);
     assert_eq!(readers_of(Page::Network), &[Network]);
     assert_eq!(readers_of(Page::Gpu), &[Gpu]);
+    assert_eq!(readers_of(Page::Bluetooth), &[Bluetooth]);
     assert_eq!(pages_for_reader(Cpu), &[Page::Cpu]);
     assert_eq!(pages_for_reader(Memory), &[Page::Memory]);
     assert_eq!(pages_for_reader(Battery), &[Page::Battery]);
     assert_eq!(pages_for_reader(Fan), &[Page::Battery]);
     assert_eq!(pages_for_reader(Network), &[Page::Network]);
     assert_eq!(pages_for_reader(Gpu), &[Page::Gpu]);
+    assert_eq!(pages_for_reader(Bluetooth), &[Page::Bluetooth]);
 }
 
 #[test]
@@ -245,6 +247,7 @@ fn every_metric_has_its_menu_page() {
     assert_eq!(menu_page_of(Fan), Some(Page::Battery));
     assert_eq!(menu_page_of(Network), Some(Page::Network));
     assert_eq!(menu_page_of(Gpu), Some(Page::Gpu));
+    assert_eq!(menu_page_of(Bluetooth), Some(Page::Bluetooth));
 }
 
 #[test]

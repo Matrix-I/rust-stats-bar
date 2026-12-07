@@ -10,8 +10,9 @@ use statsbard::app::READERS;
 use statsbard::config::Items;
 use statsbard::summary;
 use statsbard::tray::{
-    self, BATTERY_MENU_ROWS, CPU_MENU_ROWS, FAN_MENU_ROWS, GPU_MENU_ROWS, Hub, Look,
-    MEMORY_MENU_ROWS, MetricItem, NETWORK_MENU_ROWS, OPEN_DETAILS, bluetooth_icon, bluetooth_look,
+    self, BATTERY_MENU_ROWS, BLUETOOTH_MENU_ROWS, CPU_MENU_ROWS, FAN_MENU_ROWS, GPU_MENU_ROWS, Hub,
+    Look, MEMORY_MENU_ROWS, MetricItem, NETWORK_MENU_ROWS, OPEN_DETAILS, bluetooth_icon,
+    bluetooth_look,
 };
 
 fn hub(capacity: usize) -> (Hub, async_channel::Receiver<Command>) {
@@ -325,6 +326,7 @@ fn every_metric_menu_opens_its_page_above_reserved_rows() {
         (ReaderId::Fan, FAN_MENU_ROWS),
         (ReaderId::Network, NETWORK_MENU_ROWS),
         (ReaderId::Gpu, GPU_MENU_ROWS),
+        (ReaderId::Bluetooth, BLUETOOTH_MENU_ROWS),
     ] {
         let (item, _receiver) = item(reader);
         let menu = entries(&item.menu());
@@ -438,6 +440,7 @@ fn open_details_sends_its_page() {
         (ReaderId::Fan, statsbar_core::ipc::Page::Battery),
         (ReaderId::Network, statsbar_core::ipc::Page::Network),
         (ReaderId::Gpu, statsbar_core::ipc::Page::Gpu),
+        (ReaderId::Bluetooth, statsbar_core::ipc::Page::Bluetooth),
     ] {
         let (mut item, receiver) = item(reader);
         let menu = item.menu();
@@ -478,6 +481,7 @@ fn a_left_click_opens_each_items_page() {
         (ReaderId::Fan, statsbar_core::ipc::Page::Battery),
         (ReaderId::Network, statsbar_core::ipc::Page::Network),
         (ReaderId::Gpu, statsbar_core::ipc::Page::Gpu),
+        (ReaderId::Bluetooth, statsbar_core::ipc::Page::Bluetooth),
     ] {
         let (mut item, receiver) = item(reader);
         item.activate(10, 20);
