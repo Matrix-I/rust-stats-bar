@@ -1,15 +1,17 @@
 use ksni::Tray;
 use ksni::menu::MenuItem;
+use statsbar_core::bluetooth::Power;
 use statsbar_core::schedule::ReaderId;
 use statsbar_core::throughput::Reading;
 use statsbard::app::BatteryLabel;
+use statsbard::app::BluetoothLabel;
 use statsbard::app::Command;
 use statsbard::app::READERS;
 use statsbard::config::Items;
 use statsbard::summary;
 use statsbard::tray::{
     self, BATTERY_MENU_ROWS, CPU_MENU_ROWS, FAN_MENU_ROWS, GPU_MENU_ROWS, Hub, Look,
-    MEMORY_MENU_ROWS, MetricItem, NETWORK_MENU_ROWS, OPEN_DETAILS,
+    MEMORY_MENU_ROWS, MetricItem, NETWORK_MENU_ROWS, OPEN_DETAILS, bluetooth_icon, bluetooth_look,
 };
 
 fn hub(capacity: usize) -> (Hub, async_channel::Receiver<Command>) {
@@ -21,6 +23,7 @@ fn hub(capacity: usize) -> (Hub, async_channel::Receiver<Command>) {
         fan: false,
         network: true,
         gpu: true,
+        bluetooth: false,
     };
     (Hub::new(sender, items, true), receiver)
 }
@@ -71,6 +74,7 @@ fn the_hub_menu_lists_rows_switches_and_quit() {
             "[ ] Show Fan",
             "[x] Show Network",
             "[x] Show GPU",
+            "[ ] Show Bluetooth",
             "---",
             "[x] Launch at login",
             "---",
@@ -117,6 +121,7 @@ fn each_switch_and_quit_send_their_command() {
         ("Show Fan", Command::Toggle(ReaderId::Fan)),
         ("Show Network", Command::Toggle(ReaderId::Network)),
         ("Show GPU", Command::Toggle(ReaderId::Gpu)),
+        ("Show Bluetooth", Command::Toggle(ReaderId::Bluetooth)),
         ("Launch at login", Command::ToggleLaunchAtLogin),
         ("Quit", Command::Quit),
     ] {
@@ -159,6 +164,7 @@ fn every_metric_has_its_yaru_icon() {
             "weather-windy-symbolic",
             "network-transmit-receive-symbolic",
             "video-display-symbolic",
+            "bluetooth-symbolic",
         ]
     );
     let icons: Vec<String> = READERS.map(|id| item(id).0.icon_name()).to_vec();
@@ -200,10 +206,10 @@ fn labels_are_a_bare_percent_or_the_download_rate() {
 #[test]
 fn each_guide_is_its_widest_label() {
     for id in READERS {
-        let expected = if id == ReaderId::Network {
-            "↓999M"
-        } else {
-            "100%"
+        let expected = match id {
+            ReaderId::Network => "↓999M",
+            ReaderId::Bluetooth => "",
+            _ => "100%",
         };
         assert_eq!(tray::label_guide(id), expected, "{id:?}");
         assert_eq!(item(id).0.x_ayatana_label_guide(), expected, "{id:?}");
@@ -222,6 +228,7 @@ fn metric_item_ids_are_stable_and_rows_are_not_clickable() {
             "statsbar-fan",
             "statsbar-network",
             "statsbar-gpu",
+            "statsbar-bluetooth",
         ]
     );
     let (mut fan, _receiver) = item(ReaderId::Fan);
@@ -493,4 +500,35 @@ fn a_full_command_queue_drops_a_left_click() {
         Ok(Command::OpenPage(statsbar_core::ipc::Page::Memory))
     );
     assert!(receiver.try_recv().is_err());
+}
+
+#[test]
+fn the_bluetooth_item_is_an_icon_without_a_label_that_follows_the_power_state() {
+    let (item, _receiver) = item(ReaderId::Bluetooth);
+    assert_eq!(ksni::Tray::id(&item), "statsbar-bluetooth");
+    assert_eq!(item.icon, "bluetooth-symbolic");
+    assert_eq!(item.label, "");
+    assert_eq!(ksni::Tray::x_ayatana_label_guide(&item), "");
+    assert_eq!(tray::name(ReaderId::Bluetooth), "Bluetooth");
+    for (power, icon) in [
+        (Power::On, "bluetooth-active-symbolic"),
+        (Power::Off, "bluetooth-disabled-symbolic"),
+        (Power::Unavailable, "bluetooth-hardware-disabled-symbolic"),
+    ] {
+        assert_eq!(bluetooth_icon(power), icon);
+        assert_eq!(
+            bluetooth_look(BluetoothLabel {
+                power,
+                connected: 1,
+            }),
+            Look {
+                icon: icon.to_owned(),
+                label: String::new(),
+                title: statsbard::summary::bluetooth_title(BluetoothLabel {
+                    power,
+                    connected: 1,
+                }),
+            }
+        );
+    }
 }

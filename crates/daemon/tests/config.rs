@@ -181,6 +181,7 @@ fn saving_writes_every_item_key() {
             fan: true,
             network: false,
             gpu: false,
+            bluetooth: true,
         },
         ..Config::default()
     };
@@ -194,6 +195,7 @@ fn saving_writes_every_item_key() {
         ("fan", true),
         ("network", false),
         ("gpu", false),
+        ("bluetooth", true),
     ] {
         assert_eq!(items[key].as_bool(), Some(expected), "{key}");
     }
@@ -241,4 +243,16 @@ fn network_config_defaults_parses_and_survives_item_save() {
     assert!(!reparsed.items.cpu);
     assert!(!reparsed.network.public_ip);
     assert_eq!(reparsed.network.ping_host, "8.8.8.8");
+}
+
+#[test]
+fn missing_bluetooth_key_defaults_to_true_and_update_text_writes_it() {
+    let parsed = config::parse("[items]\ngpu = false\n").expect("valid");
+    assert!(parsed.items.bluetooth);
+    let mut cfg = Config::default();
+    cfg.items.bluetooth = false;
+    let updated = config::update_text("[network]\npublic_ip = false\n", &cfg).expect("update");
+    let reparsed = config::parse(&updated).expect("reparse");
+    assert!(!reparsed.items.bluetooth);
+    assert!(!reparsed.network.public_ip);
 }

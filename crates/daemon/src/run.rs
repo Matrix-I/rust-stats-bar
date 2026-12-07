@@ -194,6 +194,8 @@ impl Readers {
                 self.iface_counters = None;
             }
             ReaderId::Gpu => self.gpu = None,
+            // Its BlueZ subscription is held by the loop (`Daemon::sync_bluetooth`), not here.
+            ReaderId::Bluetooth => {}
         }
     }
 }
@@ -220,7 +222,7 @@ struct Daemon {
     launcher: Launcher,
     hub_shown: Option<(Vec<String>, Items, bool)>,
     /// Indexed by `app::slot`.
-    items: [Option<Handle<MetricItem>>; 6],
+    items: [Option<Handle<MetricItem>>; 7],
     readers: Readers,
     server: Server,
     pages: Pages,
@@ -262,7 +264,7 @@ impl Daemon {
             commands: weak_commands,
             launcher,
             hub_shown: None,
-            items: [None, None, None, None, None, None],
+            items: Default::default(),
             readers: Readers::default(),
             server,
             pages,
@@ -576,6 +578,8 @@ impl Daemon {
                 app.record_gpu(now, sample)
                     .map(|value| percent_look(id, value))
             }),
+            // Never due: BlueZ's signals drive it (`ReaderId::is_polled`).
+            ReaderId::Bluetooth => return,
         };
         match result {
             Ok(redraw) => {
