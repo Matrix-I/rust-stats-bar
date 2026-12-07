@@ -2989,7 +2989,7 @@ impl BluetoothWidgets {
   - Feature Map Hub row: `Mutter DisplayConfig.GetCurrentState (display-name); EDID for the diagonal`.
   - Feature Map Bluetooth row: unchanged, except "Connected accessories and battery" now links to Plan 07a.
 
-- [ ] **Step 7.5: Final gate**, per the global rules:
+- [x] **Step 7.5: Final gate**, per the global rules:
   - read the full diff, untracked files included;
   - rerun `./scripts/check.sh`;
   - self-review: concurrency (only the main loop touches the watch), error paths, the timeouts, no polling, the thread invariant;
