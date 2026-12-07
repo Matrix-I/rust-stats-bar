@@ -13,6 +13,7 @@ export const PAGE_ITEM_IDS = new Set([
     'statsbar-fan',
     'statsbar-network',
     'statsbar-gpu',
+    'statsbar-bluetooth',
 ]);
 
 const ROLE_PREFIX = 'appindicator-';
