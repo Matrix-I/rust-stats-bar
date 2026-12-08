@@ -385,7 +385,7 @@ task. "Evidence" is what its end-to-end check must show.
   at `WIDTH = 360`, live `video`/`copy` load (no Intel VA-API driver installed), and live Wayland
   re-login click were not run.
 
-### Plan 07a — Bluetooth *(written: `docs/plans/2026-12-07-rust-statsbar-07a-bluetooth.md`)*
+### Plan 07a — Bluetooth *(done, #15: `docs/plans/2026-12-07-rust-statsbar-07a-bluetooth.md`)*
 - **Scope:** BlueZ `ObjectManager` + signal-driven `BluetoothWatch` on the daemon's existing system-bus
   connection (no polling, no new threads, dropped when hidden and unwatched); icon-only
   `statsbar-bluetooth` tray item (`bluetooth-active-symbolic` / `bluetooth-disabled-symbolic` /
@@ -416,18 +416,43 @@ task. "Evidence" is what its end-to-end check must show.
   `WIDTH = 360`, and Wayland re-login click (Check 8) were not run. CI installs `dbus-daemon` and
   runs `./scripts/check.sh`, covering both `bluez.rs` and `daemon_ipc.rs`.
 
-### Plan 07b — Displays *(next)*
-- **Scope:** Mutter `DisplayConfig.GetCurrentState` and `MonitorsChanged` on a second, session-bus
-  `zbus` connection ticked by the main loop; `display-name` as the monitor name; EDID from
-  `/sys/class/drm/card*-<connector>/edid` for the diagonal (detailed timing mm, falling back to
-  bytes 21–22 cm); Hub rows only (no panel page and no tray item), proposed format
-  `"{display-name} — {w} × {h} · {Hz} Hz · {scale} % · {diag}″"` *(user decisions 2026-12-07)*.
-- **Tests:** Mutter `GetCurrentState` parsing; EDID blobs (detailed timing mm, bytes 21–22 cm
-  fallback, malformed/missing EDID) → diagonal; Hub row formatting; `MonitorsChanged` refresh.
-- **Evidence:** attached monitor row matches Mutter `DisplayConfig` and EDID diagonal in the Hub
-  menu without polling.
+### Plan 07b — Displays *(written: `docs/plans/2026-12-08-rust-statsbar-07b-displays.md`)*
+- **Scope:** Mutter `DisplayConfig.GetCurrentState`, `MonitorsChanged`, and `NameOwnerChanged` on a
+  second, session-bus `zbus` connection ticked by the main loop (`internal_executor(false)`, no
+  polling, no new daemon threads); `display-name` as the monitor name (falling back to connector);
+  EDID from `/sys/class/drm/card*-<connector>/edid` (capped at 128 bytes) only for the diagonal
+  (detailed timing mm, falling back to bytes 21–22 cm); Hub rows only (no panel page, no tray item,
+  no IPC change). Confirmed decisions *(user, 2026-12-08)*: row format
+  `"{display-name} — {w} × {h} · {Hz} Hz · {scale} % · {diag}″"` (rounded whole Hz, whole scale %
+  always shown, 1-decimal diagonal omitted when EDID is missing/invalid); own non-clickable Hub
+  section below metric overview rows and above `Show …` switches, hidden completely when empty or
+  Mutter is unavailable; active monitors only (`logical_monitors` with an `is-current` mode),
+  ordered primary first, then `(x, y)`, then connector, with no primary tag.
+- **Core additions:** `display::{edid_diagonal_inches, DisplayMode, RawMonitor, LogicalMonitor,
+  Display, active_displays}`.
+- **Tests:** EDID base block (header/checksum validation, DTD mm priority, bytes 21–22 cm fallback,
+  extension blocks, malformed inputs) and active-display reduction/ordering (`core/tests/display.rs`,
+  6); multi-card DRM sysfs EDID reading and path-traversal safety (`readers/tests/display.rs`, 4);
+  Mutter `GetCurrentState` parsing, `MonitorsChanged` burst coalescing, `NameOwnerChanged`, timeouts,
+  and match-rule drop (`daemon/tests/display.rs`, 5); Hub display row formatting and menu section
+  layout (`daemon/tests/summary.rs`, `daemon/tests/tray.rs`); real-binary live refresh, Mutter
+  absent→present recovery, and 4-thread invariant (`daemon/tests/daemon_ipc.rs`).
+- **Evidence:** [the end-to-end run](../spikes/2026-12-08-07b-displays-e2e.md). `./scripts/check.sh`
+  passed (503 Rust tests, `core purity: ok`, `clicks: all 28 passed`, `hooks: all 13 passed`,
+  `install-extension: all passed`); no `gtk4`/`gdk4`/`libadwaita`/`tokio` or new dependencies in
+  `statsbard`. Against live GNOME Shell 50.1 `org.gnome.Mutter.DisplayConfig` and
+  `/sys/class/drm/card1-eDP-1/edid` (128 B, `309 × 173 mm` → `13.9″`), `statsbar-hub` exposed
+  `Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″` (`enabled: false`) in its own section
+  between metric overview rows and `Show CPU` (and at the top with no leading separator when all
+  metric items were hidden). Daemon kept 5 threads (`statsbard` ×2, `async-io`, `blocking-1`,
+  `statsbar-worker`) at `Pss 4276 kB` (default) / `3588 kB` (hidden), empty stderr (`0` bytes), and
+  `delta_syscr = 0` over 5 s idle with hidden items and no panel. Physical external monitor hotplug
+  (covered by `tests/display.rs` and `tests/daemon_ipc.rs`) and unlocked GNOME panel visual
+  inspection (live run used a temporary StatusNotifierWatcher while the screen was locked) were not
+  run live. CI installs `dbus-daemon` and runs `./scripts/check.sh`, covering all new unit and
+  private-bus tests.
 
-### Plan 08 — Temperature alerts
+### Plan 08 — Temperature alerts *(next)*
 - **Scope:** wire `HotAlertPolicy` (Plan 01) to the CPU package sensor (90 °C, margin 5) and to phones
   (39 °C, margin 2); notifications; config keys for both thresholds and an on/off switch.
 - **Evidence:** with the threshold set below the current temperature, exactly one notification arrives.

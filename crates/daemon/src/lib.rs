@@ -6,6 +6,7 @@ pub mod app;
 pub mod autostart;
 pub mod bluez;
 pub mod config;
+pub mod display;
 pub mod fsutil;
 pub mod ipc;
 pub mod launch;

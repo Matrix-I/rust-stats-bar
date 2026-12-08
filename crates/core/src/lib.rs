@@ -8,6 +8,7 @@ pub mod alert;
 pub mod battery;
 pub mod bluetooth;
 pub mod cpu;
+pub mod display;
 pub mod fan;
 pub mod format;
 pub mod gpu;

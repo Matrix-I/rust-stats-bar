@@ -113,6 +113,58 @@ fn hub_rows_are_not_clickable() {
 }
 
 #[test]
+fn hub_menu_places_displays_in_their_own_section_between_metrics_and_switches() {
+    let (mut hub, _receiver) = hub(8);
+    hub.rows = vec!["CPU 24 %".to_owned()];
+    hub.displays = vec![
+        "Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″".to_owned(),
+        "Dell U2723QE — 3840 × 2160 · 60 Hz · 100 %".to_owned(),
+    ];
+    let menu = hub.menu();
+    assert_eq!(
+        labels(&menu),
+        [
+            "CPU 24 %",
+            "---",
+            "Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″",
+            "Dell U2723QE — 3840 × 2160 · 60 Hz · 100 %",
+            "---",
+            "[x] Show CPU",
+            "[ ] Show Memory",
+            "[x] Show Battery",
+            "[ ] Show Fan",
+            "[x] Show Network",
+            "[x] Show GPU",
+            "[ ] Show Bluetooth",
+            "---",
+            "[x] Launch at login",
+            "---",
+            "Quit",
+        ]
+    );
+    match &menu[2] {
+        MenuItem::Standard(item) => assert!(!item.enabled, "display rows are not clickable"),
+        other => panic!("expected a display row, got {other:?}"),
+    }
+}
+
+#[test]
+fn hub_menu_with_hidden_metrics_and_active_displays_has_no_leading_separator() {
+    let (mut hub, _receiver) = hub(8);
+    hub.rows.clear();
+    hub.displays = vec!["Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″".to_owned()];
+    let menu = labels(&hub.menu());
+    assert_eq!(
+        menu[..3],
+        [
+            "Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″",
+            "---",
+            "[x] Show CPU",
+        ]
+    );
+}
+
+#[test]
 fn each_switch_and_quit_send_their_command() {
     let (mut hub, receiver) = hub(8);
     for (label, expected) in [

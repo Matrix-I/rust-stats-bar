@@ -3,6 +3,7 @@
 //! `/proc`. The desktop never sees it.
 
 mod mock_bluez;
+mod mock_display;
 
 use std::collections::HashMap;
 use std::fs;
@@ -18,7 +19,9 @@ use futures_lite::{StreamExt, future};
 use statsbar_core::bluetooth::{BluetoothState, Power};
 use statsbar_core::ipc::{CpuPage, Event, MemoryPage};
 use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
+use zbus::message::Type;
 use zbus::zvariant::{OwnedValue, Value};
+use zbus::{MatchRule, MessageStream};
 
 /// Generous for a local daemon; it only has to tell "slow" from "hung". Page events come 1 s
 /// apart.
@@ -1109,4 +1112,258 @@ fn the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows() {
         Event::Bluetooth(refreshed) => assert_eq!(refreshed, both),
         other => panic!("expected Bluetooth event after refresh, got {other:?}"),
     }
+}
+
+/// Waits for a tray item's visible menu labels to satisfy `predicate`, reacting to `com.canonical.dbusmenu`
+/// signals on the test's session bus instead of sleeping.
+fn hub_menu_until<F>(session: &Session, hub: &str, mut predicate: F) -> Vec<String>
+where
+    F: FnMut(&[String]) -> bool,
+{
+    let current = visible_menu(session, hub);
+    if predicate(&current) {
+        return current;
+    }
+    async_io::block_on(async {
+        let rule = MatchRule::builder()
+            .msg_type(Type::Signal)
+            .sender(hub)
+            .expect("hub sender")
+            .interface(DBUSMENU)
+            .expect("dbusmenu iface")
+            .build();
+        let mut stream = MessageStream::for_match_rule(rule, &session.watcher, Some(32))
+            .await
+            .expect("watch dbusmenu signals");
+        // Re-check after subscribing so an update that raced subscription is never missed.
+        let current = visible_menu_async(&session.watcher, hub).await;
+        if predicate(&current) {
+            return current;
+        }
+        future::or(
+            async {
+                for _ in 0..MAX_SKIPPED {
+                    stream
+                        .next()
+                        .await
+                        .expect("bus stays up")
+                        .expect("dbusmenu signal");
+                    let menu = visible_menu_async(&session.watcher, hub).await;
+                    if predicate(&menu) {
+                        return menu;
+                    }
+                }
+                panic!("Hub menu never reached expected state");
+            },
+            async {
+                async_io::Timer::after(LIMIT).await;
+                panic!("waiting for Hub menu update timed out");
+            },
+        )
+        .await
+    })
+}
+
+async fn visible_menu_async(watcher: &zbus::Connection, item: &str) -> Vec<String> {
+    let reply = watcher
+        .call_method(
+            Some(item),
+            "/MenuBar",
+            Some(DBUSMENU),
+            "GetGroupProperties",
+            &(Vec::<i32>::new(), vec!["label", "visible"]),
+        )
+        .await
+        .expect("list the menu");
+    let rows: Vec<(i32, HashMap<String, OwnedValue>)> =
+        reply.body().deserialize().expect("menu rows");
+    let mut entries: Vec<(i32, String, bool)> = rows
+        .into_iter()
+        .map(|(id, properties)| {
+            let label = properties
+                .get("label")
+                .and_then(|value| <&str>::try_from(value).ok())
+                .unwrap_or("")
+                .to_owned();
+            let visible = properties
+                .get("visible")
+                .and_then(|value| bool::try_from(value).ok())
+                .unwrap_or(true);
+            (id, label, visible)
+        })
+        .collect();
+    entries.sort_by_key(|(id, _, _)| *id);
+    entries
+        .into_iter()
+        .filter(|(id, _, visible)| *id != 0 && *visible)
+        .map(|(_, label, _)| label)
+        .collect()
+}
+
+#[test]
+fn hub_shows_active_displays_updates_on_monitors_changed_and_keeps_thread_invariant() {
+    // Use `with_system_bus` + mock BlueZ so BOTH system and session `zbus::Connection`s are
+    // connected and ticked concurrently on the main loop while asserting the 4-thread invariant.
+    let session = Session::with_system_bus("displays", CPU_SHOWN);
+    let _bluez = async_io::block_on(mock_bluez::serve(session.system_address(), "org.bluez"))
+        .expect("serve mock BlueZ on system bus");
+    // Use synthetic connector names with no /sys/class/drm EDID so the row is deterministic
+    // on both this laptop and headless CI runners.
+    let initial = mock_display::state(
+        1,
+        vec![
+            mock_display::monitor(
+                "TEST-1",
+                Some("Built-in display"),
+                vec![mock_display::mode(
+                    "1920x1080@59.999",
+                    1920,
+                    1080,
+                    59.999,
+                    true,
+                )],
+            ),
+            mock_display::monitor(
+                "TEST-OFF",
+                Some("Disabled"),
+                vec![mock_display::mode("1920x1080@60", 1920, 1080, 60.0, false)],
+            ),
+        ],
+        vec![mock_display::logical(0, 0, 1.25, true, &["TEST-1"])],
+    );
+    let mock = async_io::block_on(mock_display::MockDisplay::serve(
+        &session.address,
+        statsbard::display::DESTINATION,
+        initial,
+    ))
+    .expect("serve mock Mutter");
+
+    let (daemon, _log, hub) = session.start();
+    // Panel handshake runs inside the event loop after initial `read_displays` + `refresh_hub`.
+    let mut panel = session.panel();
+    // Verify the system-bus executor is also actively driven alongside the session-bus executor.
+    panel.send(WATCH_BLUETOOTH);
+    let bt = panel.bluetooth_until(|state| state.power == Power::On);
+    assert_eq!(bt.devices.len(), 1);
+
+    let menu = visible_menu(&session, &hub);
+    assert!(menu[0].starts_with("CPU "), "overview row first: {menu:?}");
+    assert_eq!(
+        menu[1..5],
+        [
+            "",
+            "Built-in display — 1920 × 1080 · 60 Hz · 125 %",
+            "",
+            "Show CPU",
+        ]
+    );
+    assert_eq!(
+        threads(&daemon),
+        THREADS,
+        "system + session zbus connections must not add a daemon thread"
+    );
+
+    // Attach a primary external display at larger x: Hub updates and reorders primary-first without restart.
+    let two = mock_display::state(
+        2,
+        vec![
+            mock_display::monitor(
+                "TEST-1",
+                Some("Built-in display"),
+                vec![mock_display::mode(
+                    "1920x1080@59.999",
+                    1920,
+                    1080,
+                    59.999,
+                    true,
+                )],
+            ),
+            mock_display::monitor(
+                "TEST-2",
+                Some("Dell U2723QE"),
+                vec![mock_display::mode("3840x2160@60", 3840, 2160, 60.0, true)],
+            ),
+        ],
+        vec![
+            mock_display::logical(0, 0, 1.25, false, &["TEST-1"]),
+            mock_display::logical(2560, 0, 1.5, true, &["TEST-2"]),
+        ],
+    );
+    async_io::block_on(mock.set_and_notify(two)).expect("emit MonitorsChanged (two)");
+    let menu = hub_menu_until(&session, &hub, |rows| {
+        rows.iter().any(|row| row.starts_with("Dell U2723QE"))
+    });
+    assert_eq!(
+        menu[1..6],
+        [
+            "",
+            "Dell U2723QE — 3840 × 2160 · 60 Hz · 150 %",
+            "Built-in display — 1920 × 1080 · 60 Hz · 125 %",
+            "",
+            "Show CPU",
+        ]
+    );
+
+    // 0 active displays: section and its separator disappear cleanly.
+    let empty = mock_display::state(3, Vec::new(), Vec::new());
+    async_io::block_on(mock.set_and_notify(empty)).expect("emit MonitorsChanged (empty)");
+    let menu = hub_menu_until(&session, &hub, |rows| {
+        rows.get(2).map(String::as_str) == Some("Show CPU")
+    });
+    assert_eq!(menu[1..3], ["", "Show CPU"]);
+    assert_eq!(threads(&daemon), THREADS, "thread invariant after updates");
+}
+
+#[test]
+fn hub_hides_displays_when_mutter_is_absent_and_recovers_when_mutter_appears() {
+    let session = Session::new("displays-late", ALL_HIDDEN);
+    let (daemon, _log, hub) = session.start();
+    let _barrier = session.panel();
+
+    // No metric rows and no Mutter: Hub starts directly at `Show CPU` with no separator.
+    let menu = visible_menu(&session, &hub);
+    assert_eq!(menu[0], "Show CPU");
+
+    // Mutter starts later on the session bus: NameOwnerChanged refreshes the Hub.
+    let one = mock_display::state(
+        1,
+        vec![mock_display::monitor(
+            "TEST-1",
+            Some("Studio Display"),
+            vec![mock_display::mode("2560x1440@60", 2560, 1440, 60.0, true)],
+        )],
+        vec![mock_display::logical(0, 0, 1.0, true, &["TEST-1"])],
+    );
+    let mock = async_io::block_on(mock_display::MockDisplay::serve(
+        &session.address,
+        statsbard::display::DESTINATION,
+        one,
+    ))
+    .expect("serve late Mutter");
+
+    let menu = hub_menu_until(&session, &hub, |rows| {
+        rows.first().map(String::as_str) == Some("Studio Display — 2560 × 1440 · 60 Hz · 100 %")
+    });
+    assert_eq!(
+        menu[..3],
+        [
+            "Studio Display — 2560 × 1440 · 60 Hz · 100 %",
+            "",
+            "Show CPU",
+        ]
+    );
+
+    // Mutter leaves: stale display row is cleared without restart.
+    assert!(
+        async_io::block_on(
+            mock.connection
+                .release_name(statsbard::display::DESTINATION)
+        )
+        .expect("release name")
+    );
+    let menu = hub_menu_until(&session, &hub, |rows| {
+        rows.first().map(String::as_str) == Some("Show CPU")
+    });
+    assert_eq!(menu[0], "Show CPU");
+    assert_eq!(threads(&daemon), THREADS);
 }

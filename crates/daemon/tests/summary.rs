@@ -1,6 +1,7 @@
 use statsbar_core::battery::{BatteryFigures, ChargeStatus, Estimate};
 use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};
 use statsbar_core::cpu::CpuLoad;
+use statsbar_core::display::Display;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::gpu::EngineUsage;
 use statsbar_core::memory::MemoryBuckets;
@@ -8,8 +9,9 @@ use statsbar_core::throughput::Reading;
 use statsbard::app::{BluetoothLabel, GpuStatus};
 use statsbard::config::Items;
 use statsbard::summary::{
-    Entry, Overview, battery_rows, bluetooth_rows, bluetooth_title, cpu_rows, fan_rows, gpu_rows,
-    hub_rows, memory_rows, network_rows, network_title, percent, title,
+    Entry, Overview, battery_rows, bluetooth_rows, bluetooth_title, cpu_rows, display_row,
+    display_rows, fan_rows, gpu_rows, hub_rows, memory_rows, network_rows, network_title, percent,
+    title,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -410,4 +412,67 @@ fn the_bluetooth_title_and_hub_row_name_the_state() {
         bluetooth: Entry::Value(&state),
     };
     assert_eq!(hub_rows(&overview), ["Bluetooth 1 connected"]);
+}
+
+#[test]
+fn display_row_formats_resolution_rate_scale_and_optional_diagonal() {
+    let laptop = Display {
+        connector: "eDP-1".to_owned(),
+        name: "Built-in display".to_owned(),
+        width: 1920,
+        height: 1080,
+        refresh_hz: 59.999_149_322_509_766,
+        scale: 1.25,
+        diagonal_inches: Some(309.0_f64.hypot(173.0) / 25.4),
+        primary: true,
+        x: 0,
+        y: 0,
+    };
+    assert_eq!(
+        display_row(&laptop),
+        "Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″"
+    );
+
+    let external_no_edid = Display {
+        connector: "DP-1".to_owned(),
+        name: "Dell U2723QE".to_owned(),
+        width: 3840,
+        height: 2160,
+        refresh_hz: 143.85,
+        scale: 1.0,
+        diagonal_inches: None,
+        primary: false,
+        x: 1920,
+        y: 0,
+    };
+    assert_eq!(
+        display_row(&external_no_edid),
+        "Dell U2723QE — 3840 × 2160 · 144 Hz · 100 %"
+    );
+
+    let fractional_scale_bad_diag = Display {
+        connector: "HDMI-A-1".to_owned(),
+        name: "HDMI-A-1".to_owned(),
+        width: 2560,
+        height: 1440,
+        refresh_hz: 74.97,
+        scale: 1.333_333_3,
+        diagonal_inches: Some(f64::NAN),
+        primary: false,
+        x: 0,
+        y: 0,
+    };
+    assert_eq!(
+        display_row(&fractional_scale_bad_diag),
+        "HDMI-A-1 — 2560 × 1440 · 75 Hz · 133 %"
+    );
+
+    assert_eq!(
+        display_rows(&[laptop, external_no_edid]),
+        [
+            "Built-in display — 1920 × 1080 · 60 Hz · 125 % · 13.9″",
+            "Dell U2723QE — 3840 × 2160 · 144 Hz · 100 %",
+        ]
+    );
+    assert!(display_rows(&[]).is_empty());
 }
