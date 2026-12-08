@@ -10,10 +10,11 @@
 use async_channel::Sender;
 use ksni::menu::{CheckmarkItem, StandardItem};
 use ksni::{Category, MenuItem};
+use statsbar_core::bluetooth::Power;
 use statsbar_core::schedule::ReaderId;
 use statsbar_core::throughput::Reading;
 
-use crate::app::{BatteryLabel, Command, READERS, menu_page_of};
+use crate::app::{BatteryLabel, BluetoothLabel, Command, READERS, menu_page_of};
 use crate::config::Items;
 use crate::summary::{self, Overview};
 
@@ -32,6 +33,8 @@ pub fn metric_icon(reader: ReaderId) -> &'static str {
         ReaderId::Fan => "weather-windy-symbolic",
         ReaderId::Network => "network-transmit-receive-symbolic",
         ReaderId::Gpu => "video-display-symbolic",
+        // Until the first read says whether the radio is on.
+        ReaderId::Bluetooth => "bluetooth-symbolic",
     }
 }
 
@@ -63,6 +66,8 @@ pub fn download_label(download_text: &str) -> String {
 pub fn label_guide(reader: ReaderId) -> &'static str {
     match reader {
         ReaderId::Network => "↓999M",
+        // No label: the icon is the item (user, 2026-12-07).
+        ReaderId::Bluetooth => "",
         ReaderId::Cpu | ReaderId::Memory | ReaderId::Battery | ReaderId::Fan | ReaderId::Gpu => {
             "100%"
         }
@@ -103,6 +108,8 @@ pub const FAN_MENU_ROWS: usize = 2;
 pub const NETWORK_MENU_ROWS: usize = 5;
 /// The most rows `summary::gpu_rows` gives: Render, Video, Copy, Frequency, and Memory.
 pub const GPU_MENU_ROWS: usize = 5;
+/// Device rows kept from the start; a seventh connected device adds a row.
+pub const BLUETOOTH_MENU_ROWS: usize = 6;
 pub const OPEN_DETAILS: &str = "Open details…";
 
 /// Rows kept from the start in each metric menu so showing rows later never shifts menu ids.
@@ -114,6 +121,7 @@ fn reserved_rows(reader: ReaderId) -> usize {
         ReaderId::Fan => FAN_MENU_ROWS,
         ReaderId::Network => NETWORK_MENU_ROWS,
         ReaderId::Gpu => GPU_MENU_ROWS,
+        ReaderId::Bluetooth => BLUETOOTH_MENU_ROWS,
     }
 }
 
@@ -150,6 +158,7 @@ pub fn name(reader: ReaderId) -> &'static str {
         ReaderId::Fan => "Fan",
         ReaderId::Network => "Network",
         ReaderId::Gpu => "GPU",
+        ReaderId::Bluetooth => "Bluetooth",
     }
 }
 
@@ -162,6 +171,7 @@ impl ksni::Tray for MetricItem {
             ReaderId::Fan => "statsbar-fan",
             ReaderId::Network => "statsbar-network",
             ReaderId::Gpu => "statsbar-gpu",
+            ReaderId::Bluetooth => "statsbar-bluetooth",
         }
         .to_owned()
     }
@@ -338,5 +348,22 @@ pub fn network_look(download_text: &str, reading: &Reading) -> Look {
         icon: metric_icon(ReaderId::Network).to_owned(),
         label: download_label(download_text),
         title: summary::network_title(reading),
+    }
+}
+
+/// The icon GNOME's own Bluetooth indicator would pick for the radio's state.
+pub fn bluetooth_icon(power: Power) -> &'static str {
+    match power {
+        Power::On => "bluetooth-active-symbolic",
+        Power::Off => "bluetooth-disabled-symbolic",
+        Power::Unavailable => "bluetooth-hardware-disabled-symbolic",
+    }
+}
+
+pub fn bluetooth_look(label: BluetoothLabel) -> Look {
+    Look {
+        icon: bluetooth_icon(label.power).to_owned(),
+        label: String::new(),
+        title: summary::bluetooth_title(label),
     }
 }

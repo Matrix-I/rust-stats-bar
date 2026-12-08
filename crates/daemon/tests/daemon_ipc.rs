@@ -2,6 +2,8 @@
 //! a stand-in tray watcher, its own config and runtime directory, and reads this machine's
 //! `/proc`. The desktop never sees it.
 
+mod mock_bluez;
+
 use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -13,6 +15,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use futures_lite::{StreamExt, future};
+use statsbar_core::bluetooth::{BluetoothState, Power};
 use statsbar_core::ipc::{CpuPage, Event, MemoryPage};
 use zbus::fdo::{DBusProxy, NameOwnerChangedStream};
 use zbus::zvariant::{OwnedValue, Value};
@@ -26,6 +29,7 @@ const WATCH_CPU: &str = "{\"type\":\"subscribe\",\"page\":\"cpu\"}\n";
 const DBUSMENU: &str = "com.canonical.dbusmenu";
 const WATCH_MEMORY: &str = "{\"type\":\"subscribe\",\"page\":\"memory\"}\n";
 const WATCH_GPU: &str = "{\"type\":\"subscribe\",\"page\":\"gpu\"}\n";
+const WATCH_BLUETOOTH: &str = "{\"type\":\"subscribe\",\"page\":\"bluetooth\"}\n";
 const REFRESH: &str = "{\"type\":\"refresh\"}\n";
 const UNWATCH: &str = "{\"type\":\"unsubscribe\"}\n";
 /// The daemon ignores a refresh sooner than this after the page's last reading.
@@ -151,6 +155,8 @@ fn released(changes: &mut NameOwnerChangedStream) {
 
 struct Session {
     _bus: Reaped,
+    /// A second private bus standing in for the system bus, for a test that serves BlueZ on it.
+    system: Option<(Reaped, String)>,
     watcher: zbus::Connection,
     registered: mpsc::Receiver<String>,
     address: String,
@@ -160,6 +166,15 @@ struct Session {
 impl Session {
     /// `items` is the `[items]` table the daemon starts with.
     fn new(name: &str, items: &str) -> Session {
+        Session::build(name, items, false)
+    }
+
+    /// As `new`, with a private bus as the daemon's system bus.
+    fn with_system_bus(name: &str, items: &str) -> Session {
+        Session::build(name, items, true)
+    }
+
+    fn build(name: &str, items: &str, system_bus: bool) -> Session {
         // Short, for the socket path's 108-byte limit.
         let dir = std::env::temp_dir().join(format!("sbard-{}-{name}", std::process::id()));
         fs::create_dir(&dir).expect("create the session directory");
@@ -185,8 +200,20 @@ impl Session {
                 .await
         })
         .expect("serve the watcher");
+        let system = system_bus.then(|| {
+            let mut bus = Reaped(
+                Command::new("dbus-daemon")
+                    .args(["--session", "--nofork", "--print-address=1"])
+                    .stdout(Stdio::piped())
+                    .spawn()
+                    .expect("run dbus-daemon"),
+            );
+            let address = wait_for(&lines(bus.0.stdout.take().expect("piped")), "unix:");
+            (bus, address)
+        });
         Session {
             _bus: bus,
+            system,
             watcher,
             registered,
             address,
@@ -194,14 +221,41 @@ impl Session {
         }
     }
 
+    fn system_address(&self) -> &str {
+        &self.system.as_ref().expect("a system bus").1
+    }
+
+    /// Reads `IconName` on `/StatusNotifierItem` for a registered tray item.
+    fn icon_name(&self, item: &str) -> String {
+        async_io::block_on(async {
+            let reply = self
+                .watcher
+                .call_method(
+                    Some(item),
+                    "/StatusNotifierItem",
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &("org.kde.StatusNotifierItem", "IconName"),
+                )
+                .await
+                .expect("read IconName");
+            let value: OwnedValue = reply.body().deserialize().expect("an IconName variant");
+            String::try_from(value).expect("a string")
+        })
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_statsbard"));
         command
             .env("DBUS_SESSION_BUS_ADDRESS", &self.address)
-            // No system bus, so this machine's power profile cannot change the cadence.
+            // A private system bus or none, so this machine's power profile and BlueZ cannot
+            // change what the daemon does.
             .env(
                 "DBUS_SYSTEM_BUS_ADDRESS",
-                format!("unix:path={}/none", self.dir.display()),
+                match &self.system {
+                    Some((_, address)) => address.clone(),
+                    None => format!("unix:path={}/none", self.dir.display()),
+                },
             )
             .env("XDG_CONFIG_HOME", self.dir.join("config"))
             .env("XDG_RUNTIME_DIR", &self.dir)
@@ -330,8 +384,8 @@ impl Session {
             events: BufReader::new(stream.try_clone().expect("clone")),
             stream,
         };
-        assert_eq!(panel.line(), "{\"protocol\":3}\n");
-        panel.send("{\"protocol\":3}\n");
+        assert_eq!(panel.line(), "{\"protocol\":4}\n");
+        panel.send("{\"protocol\":4}\n");
         panel
     }
 }
@@ -397,10 +451,23 @@ impl Panel {
         }
         panic!("no memory event");
     }
+
+    /// Skips other pages' events sent before the switch.
+    fn bluetooth_until(&mut self, wanted: impl Fn(&BluetoothState) -> bool) -> BluetoothState {
+        for _ in 0..MAX_SKIPPED {
+            match self.event() {
+                Event::Bluetooth(state) if wanted(&state) => return state,
+                Event::Bluetooth(_) | Event::Memory(_) | Event::Cpu(_) => {}
+                other => panic!("not a page: {other:?}"),
+            }
+        }
+        panic!("the Bluetooth page never got there");
+    }
 }
 
-const ALL_HIDDEN: &str = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n";
-const CPU_SHOWN: &str = "[items]\ncpu = true\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n";
+const ALL_HIDDEN: &str = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\nbluetooth = false\n";
+const CPU_SHOWN: &str = "[items]\ncpu = true\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\nbluetooth = false\n";
+const BLUETOOTH_SHOWN: &str = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\nbluetooth = true\n";
 
 #[test]
 fn pages_of_hidden_items_are_served_and_switched() {
@@ -676,7 +743,7 @@ fn the_cpu_menu_keeps_its_ids_while_its_rows_fill_in() {
 
 #[test]
 fn network_page_is_served_over_socket_with_public_ip_disabled() {
-    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\n\n[network]\npublic_ip = false\n";
+    let config = "[items]\ncpu = false\nmemory = false\nbattery = false\nfan = false\nnetwork = false\ngpu = false\nbluetooth = false\n\n[network]\npublic_ip = false\n";
     let session = Session::new("net-page", config);
     let (_daemon, _log, _hub) = session.start();
     let mut panel = session.panel();
@@ -803,4 +870,243 @@ fn a_refresh_updates_the_gpu_page_once_half_a_second_has_passed() {
         "ignored refresh published too soon: {:?}",
         after_refresh.elapsed()
     );
+}
+
+const THREADS: [&str; 4] = ["async-io", "statsbar-worker", "statsbard", "statsbard"];
+
+fn threads(daemon: &Reaped) -> Vec<String> {
+    let tasks = fs::read_dir(format!("/proc/{}/task", daemon.0.id())).expect("running");
+    let mut names: Vec<String> = tasks
+        .map(|task| fs::read_to_string(task.expect("listed").path().join("comm")).expect("comm"))
+        .map(|name| name.trim_end().to_owned())
+        .filter(|name| !name.starts_with("blocking-"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Visible menu labels of a tray item, excluding the root menu node (`id == 0`).
+fn visible_menu(session: &Session, item: &str) -> Vec<String> {
+    let (_, entries) = session.menu(item);
+    entries
+        .into_iter()
+        .filter(|(id, _, visible)| *id != 0 && *visible)
+        .map(|(_, label, _)| label)
+        .collect()
+}
+
+/// How many match rules the daemon holds on the stand-in system bus. The daemon is found by its
+/// pid among the bus's unique names; dbus-daemon's statistics interface counts its rules.
+fn system_match_rules(session: &Session, daemon: &Reaped) -> u32 {
+    async_io::block_on(async {
+        let connection = zbus::connection::Builder::address(session.system_address())?
+            .build()
+            .await?;
+        let dbus = DBusProxy::new(&connection).await?;
+        for name in dbus.list_names().await? {
+            if !name.as_str().starts_with(':') {
+                continue;
+            }
+            let Ok(pid) = dbus
+                .get_connection_unix_process_id(name.clone().into())
+                .await
+            else {
+                // A short-lived connection can vanish between ListNames and the pid lookup.
+                continue;
+            };
+            if pid != daemon.0.id() {
+                continue;
+            }
+            let reply = connection
+                .call_method(
+                    Some("org.freedesktop.DBus"),
+                    "/org/freedesktop/DBus",
+                    Some("org.freedesktop.DBus.Debug.Stats"),
+                    "GetConnectionStats",
+                    &(name.as_str(),),
+                )
+                .await?;
+            let stats: HashMap<String, OwnedValue> = reply.body().deserialize()?;
+            let rules = stats.get("MatchRules").expect("a MatchRules entry");
+            return Ok::<u32, zbus::Error>(u32::try_from(rules).expect("a count"));
+        }
+        panic!("the daemon is not on the system bus");
+    })
+    .expect("ask the bus")
+}
+
+/// The daemon's rule count once it is the same across two Memory events, a second apart.
+fn steady_match_rules(session: &Session, daemon: &Reaped, panel: &mut Panel) -> u32 {
+    let mut last = system_match_rules(session, daemon);
+    for _ in 0..MAX_SKIPPED {
+        panel.memory();
+        let now = system_match_rules(session, daemon);
+        if now == last {
+            return now;
+        }
+        last = now;
+    }
+    panic!("the daemon's match rules never settled");
+}
+
+fn names_and_batteries(state: &BluetoothState) -> Vec<(String, Option<u8>)> {
+    state
+        .devices
+        .iter()
+        .map(|device| (device.name.clone(), device.battery_percent))
+        .collect()
+}
+
+#[test]
+fn the_bluetooth_page_follows_bluez_without_a_restart_and_unsubscribes_when_closed() {
+    let session = Session::with_system_bus("bt", ALL_HIDDEN);
+    let bluez = async_io::block_on(mock_bluez::serve(session.system_address(), "org.bluez"))
+        .expect("serve BlueZ");
+    let (daemon, _log, hub) = session.start();
+    let mut panel = session.panel();
+    // The loop serves the panel only after its own start-up, but the bus may still be removing
+    // the rules of the failed NetworkManager and power-profile watches: wait for a steady count.
+    panel.send(WATCH_MEMORY);
+    let idle = steady_match_rules(&session, &daemon, &mut panel);
+
+    panel.send(UNWATCH);
+    panel.send(WATCH_BLUETOOTH);
+    let first = panel.bluetooth_until(|state| state.power == Power::On);
+    assert_eq!(
+        names_and_batteries(&first),
+        [("MX Anywhere 3".to_owned(), Some(60))]
+    );
+    assert_eq!(
+        system_match_rules(&session, &daemon),
+        idle + 6,
+        "subscribed while watched"
+    );
+    assert_eq!(
+        threads(&daemon),
+        THREADS,
+        "the thread invariant while watched"
+    );
+
+    // A headset connects: its row arrives from BlueZ's signal, with no restart and no timer.
+    async_io::block_on(
+        bluez
+            .object_server()
+            .at(mock_bluez::HEADSET, mock_bluez::headset()),
+    )
+    .expect("add the headset");
+    let both = panel.bluetooth_until(|state| state.devices.len() == 2);
+    assert_eq!(
+        names_and_batteries(&both),
+        [
+            ("HK Headset".to_owned(), None),
+            ("MX Anywhere 3".to_owned(), Some(60)),
+        ]
+    );
+
+    // Hidden item, page closed: the subscription goes. The rules are removed once the loop has
+    // seen the switch, so a few Memory events bound the wait.
+    panel.send(UNWATCH);
+    panel.send(WATCH_MEMORY);
+    let mut rules = u32::MAX;
+    for _ in 0..MAX_SKIPPED {
+        match panel.event() {
+            Event::Memory(_) => {}
+            Event::Bluetooth(_) => continue,
+            other => panic!("not a page: {other:?}"),
+        }
+        rules = system_match_rules(&session, &daemon);
+        if rules == idle {
+            break;
+        }
+    }
+    assert_eq!(rules, idle, "nothing shows Bluetooth, so nothing is held");
+
+    // Reopening the hidden item's page reads again and restores the six match rules.
+    panel.send(UNWATCH);
+    panel.send(WATCH_BLUETOOTH);
+    let reopened = panel.bluetooth_until(|state| state.devices.len() == 2);
+    assert_eq!(
+        names_and_batteries(&reopened),
+        [
+            ("HK Headset".to_owned(), None),
+            ("MX Anywhere 3".to_owned(), Some(60)),
+        ]
+    );
+    assert_eq!(
+        system_match_rules(&session, &daemon),
+        idle + 6,
+        "re-subscribed after reopening"
+    );
+
+    // Showing the item while its page is already open populates it immediately from cached state.
+    session.click(&hub, "Show Bluetooth");
+    let item = session
+        .registered
+        .recv_timeout(LIMIT)
+        .expect("the Bluetooth item registers");
+    // A new panel handshake runs on the main loop only after `toggle` -> `show_item` ->
+    // `refresh_item` has finished.
+    let _barrier = session.panel();
+    assert_eq!(session.icon_name(&item), "bluetooth-active-symbolic");
+    assert_eq!(
+        visible_menu(&session, &item),
+        ["Open details…", "", "HK Headset", "MX Anywhere 3 · 60 %"]
+    );
+
+    assert_eq!(threads(&daemon), THREADS, "the thread invariant");
+}
+
+#[test]
+fn the_shown_bluetooth_item_draws_bluez_and_its_page_opens_on_what_it_knows() {
+    let session = Session::with_system_bus("bt-shown", BLUETOOTH_SHOWN);
+    let bluez = async_io::block_on(mock_bluez::serve(session.system_address(), "org.bluez"))
+        .expect("serve BlueZ");
+    let (_daemon, _log, _hub) = session.start();
+    let item = session
+        .registered
+        .recv_timeout(LIMIT)
+        .expect("the Bluetooth item registers");
+
+    // Connecting a panel succeeds only after the loop's first pass (`sync_bluetooth`) has read
+    // BlueZ and refreshed the shown item, so subscribing takes the publish-from-cache branch.
+    let mut panel = session.panel();
+    panel.send(WATCH_BLUETOOTH);
+    let first = panel.bluetooth_until(|state| state.power == Power::On);
+    assert_eq!(
+        names_and_batteries(&first),
+        [("MX Anywhere 3".to_owned(), Some(60))]
+    );
+    assert_eq!(session.icon_name(&item), "bluetooth-active-symbolic");
+    assert_eq!(
+        visible_menu(&session, &item),
+        ["Open details…", "", "MX Anywhere 3 · 60 %"]
+    );
+
+    // Adding a headset updates both the page and the tray item's menu without a restart.
+    async_io::block_on(
+        bluez
+            .object_server()
+            .at(mock_bluez::HEADSET, mock_bluez::headset()),
+    )
+    .expect("add the headset");
+    let both = panel.bluetooth_until(|state| state.devices.len() == 2);
+    assert_eq!(
+        names_and_batteries(&both),
+        [
+            ("HK Headset".to_owned(), None),
+            ("MX Anywhere 3".to_owned(), Some(60)),
+        ]
+    );
+    assert_eq!(
+        visible_menu(&session, &item),
+        ["Open details…", "", "HK Headset", "MX Anywhere 3 · 60 %"]
+    );
+
+    // Once MIN_REFRESH has elapsed, Refresh triggers a new read and publishes an event.
+    std::thread::sleep(MIN_REFRESH);
+    panel.send(REFRESH);
+    match panel.event() {
+        Event::Bluetooth(refreshed) => assert_eq!(refreshed, both),
+        other => panic!("expected Bluetooth event after refresh, got {other:?}"),
+    }
 }

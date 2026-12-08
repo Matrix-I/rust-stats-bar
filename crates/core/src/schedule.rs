@@ -18,6 +18,15 @@ pub enum ReaderId {
     Fan,
     Network,
     Gpu,
+    Bluetooth,
+}
+
+impl ReaderId {
+    /// Whether the timer reads it. Bluetooth is read when BlueZ signals a change, so a shown
+    /// Bluetooth item never wakes the loop on its own.
+    pub fn is_polled(self) -> bool {
+        !matches!(self, ReaderId::Bluetooth)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,9 +40,9 @@ pub struct ReaderState {
     pub last_read_nanos: Option<u64>,
 }
 
-/// How often a reader is read, or `None` when nothing shows its value.
+/// How often a reader is read, or `None` when nothing shows its value or it is not on the timer.
 pub fn interval_nanos(state: &ReaderState, power_saver: bool) -> Option<u64> {
-    if !state.visible && !state.page_open {
+    if !state.id.is_polled() || (!state.visible && !state.page_open) {
         return None;
     }
     Some(if state.page_open {

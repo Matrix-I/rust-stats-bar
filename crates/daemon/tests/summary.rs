@@ -1,14 +1,15 @@
 use statsbar_core::battery::{BatteryFigures, ChargeStatus, Estimate};
+use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::gpu::EngineUsage;
 use statsbar_core::memory::MemoryBuckets;
 use statsbar_core::throughput::Reading;
-use statsbard::app::GpuStatus;
+use statsbard::app::{BluetoothLabel, GpuStatus};
 use statsbard::config::Items;
 use statsbard::summary::{
-    Entry, Overview, battery_rows, cpu_rows, fan_rows, gpu_rows, hub_rows, memory_rows,
-    network_rows, network_title, percent, title,
+    Entry, Overview, battery_rows, bluetooth_rows, bluetooth_title, cpu_rows, fan_rows, gpu_rows,
+    hub_rows, memory_rows, network_rows, network_title, percent, title,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -119,6 +120,7 @@ fn cpu_and_memory<'a>(cpu: Entry<&'a CpuLoad>, memory: Entry<&'a MemoryBuckets>)
         fan: Entry::Hidden,
         network: Entry::Hidden,
         gpu: Entry::Hidden,
+        bluetooth: Entry::Hidden,
     }
 }
 
@@ -146,7 +148,8 @@ fn a_shown_metric_without_a_value_yet_reads_a_dash() {
             "Battery —",
             "Fan —",
             "Network —",
-            "GPU —"
+            "GPU —",
+            "Bluetooth —"
         ]
     );
     let only_fan = Items {
@@ -156,6 +159,7 @@ fn a_shown_metric_without_a_value_yet_reads_a_dash() {
         fan: true,
         network: false,
         gpu: false,
+        bluetooth: false,
     };
     assert_eq!(hub_rows(&Overview::waiting(&only_fan)), ["Fan —"]);
 }
@@ -170,6 +174,7 @@ fn hub_rows_for_battery_fan_and_network_follow_cpu_and_memory() {
         fan: Entry::Value(&fan),
         network: Entry::Value(&reading),
         gpu: Entry::Hidden,
+        bluetooth: Entry::Hidden,
     };
     assert_eq!(
         hub_rows(&overview),
@@ -296,6 +301,7 @@ fn gpu_hub_row_shows_max_engine_percent_or_dash() {
         fan: Entry::Hidden,
         network: Entry::Hidden,
         gpu: Entry::Value(&usage),
+        bluetooth: Entry::Hidden,
     };
     assert_eq!(hub_rows(&overview), ["GPU 45 %"]);
 
@@ -340,4 +346,68 @@ fn gpu_rows_show_usage_frequency_and_memory_or_omit_missing_fields() {
         memory_bytes: 0,
     };
     assert_eq!(gpu_rows(&baseline_only), ["Memory 0 bytes"]);
+}
+
+fn device(name: &str, battery_percent: Option<u8>) -> ConnectedDevice {
+    ConnectedDevice {
+        address: "02:00:00:00:00:01".to_owned(),
+        name: name.to_owned(),
+        icon: "input-mouse-symbolic".to_owned(),
+        battery_percent,
+    }
+}
+
+#[test]
+fn bluetooth_rows_list_devices_or_say_why_there_are_none() {
+    let on = BluetoothState {
+        power: Power::On,
+        devices: vec![
+            device("HK Headset", None),
+            device("MX Anywhere 3", Some(60)),
+        ],
+    };
+    assert_eq!(bluetooth_rows(&on), ["HK Headset", "MX Anywhere 3 · 60 %"]);
+    let empty = BluetoothState {
+        power: Power::On,
+        devices: Vec::new(),
+    };
+    assert_eq!(bluetooth_rows(&empty), ["No connected devices"]);
+    let off = BluetoothState {
+        power: Power::Off,
+        devices: Vec::new(),
+    };
+    assert_eq!(bluetooth_rows(&off), ["Bluetooth is off"]);
+    assert_eq!(
+        bluetooth_rows(&BluetoothState::unavailable()),
+        ["Bluetooth unavailable"]
+    );
+}
+
+#[test]
+fn the_bluetooth_title_and_hub_row_name_the_state() {
+    for (power, connected, expected) in [
+        (Power::On, 2, "Bluetooth 2 connected"),
+        (Power::On, 0, "Bluetooth 0 connected"),
+        (Power::Off, 0, "Bluetooth off"),
+        (Power::Unavailable, 0, "Bluetooth unavailable"),
+    ] {
+        assert_eq!(
+            bluetooth_title(BluetoothLabel { power, connected }),
+            expected
+        );
+    }
+    let state = BluetoothState {
+        power: Power::On,
+        devices: vec![device("MX Anywhere 3", Some(60))],
+    };
+    let overview = Overview {
+        cpu: Entry::Hidden,
+        memory: Entry::Hidden,
+        battery: Entry::Hidden,
+        fan: Entry::Hidden,
+        network: Entry::Hidden,
+        gpu: Entry::Hidden,
+        bluetooth: Entry::Value(&state),
+    };
+    assert_eq!(hub_rows(&overview), ["Bluetooth 1 connected"]);
 }

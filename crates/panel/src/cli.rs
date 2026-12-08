@@ -1,5 +1,5 @@
-//! `statsbar-panel [--page cpu|memory|battery|network|gpu]`. The daemon's menus pass the page;
-//! without one the window opens on CPU.
+//! `statsbar-panel [--page cpu|memory|battery|network|gpu|bluetooth]`. The daemon's menus pass
+//! the page; without one the window opens on CPU.
 
 use std::ffi::OsString;
 
@@ -15,10 +15,13 @@ pub fn page_from_args(args: &[OsString]) -> Result<Page, String> {
             Some("battery") => Ok(Page::Battery),
             Some("network") => Ok(Page::Network),
             Some("gpu") => Ok(Page::Gpu),
+            Some("bluetooth") => Ok(Page::Bluetooth),
             _ => Err(format!(
-                "unknown page {page:?}; expected cpu|memory|battery|network|gpu"
+                "unknown page {page:?}; expected cpu|memory|battery|network|gpu|bluetooth"
             )),
         },
-        _ => Err("usage: statsbar-panel [--page cpu|memory|battery|network|gpu]".to_owned()),
+        _ => Err(
+            "usage: statsbar-panel [--page cpu|memory|battery|network|gpu|bluetooth]".to_owned(),
+        ),
     }
 }

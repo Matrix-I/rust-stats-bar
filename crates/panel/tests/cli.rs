@@ -24,6 +24,10 @@ fn the_page_comes_from_the_flag_and_defaults_to_cpu() {
         Ok(Page::Network)
     );
     assert_eq!(page_from_args(&args(&["--page", "gpu"])), Ok(Page::Gpu));
+    assert_eq!(
+        page_from_args(&args(&["--page", "bluetooth"])),
+        Ok(Page::Bluetooth)
+    );
 }
 
 #[test]
@@ -36,7 +40,7 @@ fn anything_else_is_a_usage_error() {
     ] {
         let err = page_from_args(&args(bad)).unwrap_err();
         assert!(
-            err.contains("cpu|memory|battery|network|gpu"),
+            err.contains("cpu|memory|battery|network|gpu|bluetooth"),
             "{bad:?} gave {err:?}"
         );
     }

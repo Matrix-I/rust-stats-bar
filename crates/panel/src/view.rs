@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use statsbar_core::battery::{ChargeStatus, Estimate};
+use statsbar_core::bluetooth::{BluetoothState, LOW_BATTERY_PERCENT, Power};
 use statsbar_core::fan;
 use statsbar_core::format::{
     HealthBand, flag_emoji, fmt_bytes, fmt_gb, fmt_minutes, fmt_process_memory, fmt_rate,
@@ -849,5 +850,57 @@ pub fn gpu_view(page: &GpuPage) -> GpuView {
         scope_note: "Your processes only",
         rings,
         details,
+    }
+}
+
+/// One connected device on the Bluetooth page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceRow {
+    /// A themed symbolic icon name.
+    pub icon: String,
+    pub name: String,
+    pub battery: String,
+    /// `Bad` when low (upstream's red), `Dim` for a device without a battery level.
+    pub battery_tone: Option<Tone>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BluetoothView {
+    pub subtitle: String,
+    /// Why the list is empty, when it is.
+    pub placeholder: Option<&'static str>,
+    pub devices: Vec<DeviceRow>,
+}
+
+pub fn bluetooth_view(state: &BluetoothState) -> BluetoothView {
+    let (subtitle, placeholder) = match state.power {
+        Power::Unavailable => (
+            "Unavailable".to_owned(),
+            Some("No Bluetooth adapter, or BlueZ is not running."),
+        ),
+        Power::Off => ("Off".to_owned(), Some("Bluetooth is off.")),
+        Power::On if state.devices.is_empty() => ("On".to_owned(), Some("No connected devices.")),
+        Power::On => (format!("{} connected", state.devices.len()), None),
+    };
+    let devices = state
+        .devices
+        .iter()
+        .map(|device| DeviceRow {
+            icon: device.icon.clone(),
+            name: device.name.clone(),
+            battery: device
+                .battery_percent
+                .map_or_else(|| MISSING.to_owned(), |percent| format!("{percent}%")),
+            battery_tone: match device.battery_percent {
+                None => Some(Tone::Dim),
+                Some(percent) if percent <= LOW_BATTERY_PERCENT => Some(Tone::Bad),
+                Some(_) => None,
+            },
+        })
+        .collect();
+    BluetoothView {
+        subtitle,
+        placeholder,
+        devices,
     }
 }

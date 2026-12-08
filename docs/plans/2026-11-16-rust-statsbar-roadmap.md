@@ -202,9 +202,9 @@ Linux sources were verified to exist on this machine on 2026-11-16 unless marked
 | | Latency, jitter | unprivileged ICMP datagram socket (`ping_group_range` allows it here) | |
 | | Public IP, country flag | `api.ipify.org`, `api6.ipify.org`, `ipinfo.io/country`, as upstream | |
 | | Per-process traffic | — | Needs root or eBPF; omitted |
-| Bluetooth | Connected accessories and battery | BlueZ `Device1` + `Battery1` over D-Bus | One level per device; no left/right/case |
+| Bluetooth | [Connected accessories and battery](2026-12-07-rust-statsbar-07a-bluetooth.md) | BlueZ `Device1` + `Battery1` over D-Bus | One level per device; no left/right/case |
 | Hub | Overview rows, show/hide switches, launch at login | Tray item menu; config file; autostart entry | |
-| | Attached displays | Mutter `DisplayConfig.GetCurrentState`; EDID for the diagonal | GNOME only |
+| | Attached displays | Mutter `DisplayConfig.GetCurrentState` (`display-name`); EDID for the diagonal | GNOME only |
 | Phones | iPhone/iPad battery | `ideviceinfo` (apt `libimobiledevice-utils` 1.4.0; not installed) | Install hint shown when missing, as upstream |
 | | Android battery | `adb shell dumpsys battery` (apt `adb`; not installed) | Same |
 | Alerts | Hot iPhone notification | Desktop notification: iPhone 39 °C, CPU package 90 °C | No laptop-battery alert: no sensor |
@@ -364,7 +364,7 @@ task. "Evidence" is what its end-to-end check must show.
   click logic verified by `gjs` unit tests (`clicks: all 22 passed`, `hooks: all 13 passed`,
   `install-extension: all passed`); live Wayland re-login click check was not run.
 
-### Plan 06 — GPU *(written: `docs/plans/2026-12-05-rust-statsbar-06-gpu.md`)*
+### Plan 06 — GPU *(done, #14: `docs/plans/2026-12-05-rust-statsbar-06-gpu.md`)*
 - **Scope:** Intel `i915` DRM sysfs frequency + PCI model reader, `/proc/<pid>/fdinfo` reader with
   30 s PID cache, `statsbar-gpu` tray item + Hub toggle, IPC protocol v3 (`Event::Gpu`), GTK4 GPU
   page (three rings + 60-sample Cairo render history chart + `"Your processes only"`), and
@@ -385,11 +385,47 @@ task. "Evidence" is what its end-to-end check must show.
   at `WIDTH = 360`, live `video`/`copy` load (no Intel VA-API driver installed), and live Wayland
   re-login click were not run.
 
-### Plan 07 — Bluetooth and displays *(next)*
-- **Scope:** BlueZ object manager with signals; Mutter display state; EDID diagonal.
-- **Tests:** BlueZ property maps (connected with battery, connected without, adapter off); EDID blobs
-  → name and diagonal.
-- **Evidence:** connecting a headset adds its row without a restart.
+### Plan 07a — Bluetooth *(written: `docs/plans/2026-12-07-rust-statsbar-07a-bluetooth.md`)*
+- **Scope:** BlueZ `ObjectManager` + signal-driven `BluetoothWatch` on the daemon's existing system-bus
+  connection (no polling, no new threads, dropped when hidden and unwatched); icon-only
+  `statsbar-bluetooth` tray item (`bluetooth-active-symbolic` / `bluetooth-disabled-symbolic` /
+  `bluetooth-hardware-disabled-symbolic`, empty `XAyatanaLabel`) with device/battery menu rows; Hub
+  row and `Show Bluetooth` switch; IPC protocol v4 (`Page::Bluetooth`,
+  `Event::Bluetooth(BluetoothState)`); GTK4/libadwaita Bluetooth page (sixth tab); single-click
+  GNOME Shell extension support for `statsbar-bluetooth`.
+- **Core additions:** `bluetooth::{Adapter, Device, ConnectedDevice, Power, BluetoothState, device_icon}`;
+  `ReaderId::Bluetooth` (`is_polled() == false`); IPC protocol v4.
+- **Tests:** BlueZ property maps (connected with/without battery, adapter off, missing adapter,
+  multi-adapter powered logic, name fallback, icon mapping, battery clamp, case-insensitive sorting);
+  six D-Bus match rules, advertising-only signal filtering, timeouts, and signal-triggered
+  `GetManagedObjects` refresh (`crates/daemon/tests/bluez.rs`); hidden/shown lifecycle and
+  live BlueZ updates without restart over IPC (`crates/daemon/tests/daemon_ipc.rs`); panel
+  Bluetooth view formatting; `gjs` click tests for `statsbar-bluetooth`.
+- **Evidence:** [the end-to-end run](../spikes/2026-12-07-07a-bluetooth-e2e.md). `./scripts/check.sh`
+  passed (481 Rust tests, `core purity: ok`, `clicks: all 28 passed`, `hooks: all 13 passed`,
+  `install-extension: all passed`); no `gtk`/`gdk`/`tokio` in `statsbard`. Against real BlueZ 5.85,
+  `statsbar-bluetooth` exposed `IconName = bluetooth-active-symbolic`, empty `XAyatanaLabel`,
+  `Title = Bluetooth 1 connected`, and `MX Anywhere 3 Mac · 60 %` plus 5 hidden reserved rows;
+  handshake v4 accepted and v3 rejected with `version_mismatch`; `Event::Bluetooth` listed only
+  connected `MX Anywhere 3 Mac` (`60%`, `input-mouse-symbolic`) and omitted disconnected
+  `HK Onyx Studio 8`. With `[items] bluetooth = false`, `statsbar-bluetooth` was absent and
+  subscribing returned the live snapshot (`Debug.Stats GetConnectionStats` was refused with
+  `Access denied` by system bus policy; watch unsubscribe verified in `daemon_ipc.rs`). Cairo panel
+  launched and reused one window (`Pss 20257 kB`, empty stderr); daemon kept 5 threads at
+  `Pss 4039–4275 kB` with empty stderr. Live device/radio toggles (Checks 3–4), visual inspection at
+  `WIDTH = 360`, and Wayland re-login click (Check 8) were not run. CI installs `dbus-daemon` and
+  runs `./scripts/check.sh`, covering both `bluez.rs` and `daemon_ipc.rs`.
+
+### Plan 07b — Displays *(next)*
+- **Scope:** Mutter `DisplayConfig.GetCurrentState` and `MonitorsChanged` on a second, session-bus
+  `zbus` connection ticked by the main loop; `display-name` as the monitor name; EDID from
+  `/sys/class/drm/card*-<connector>/edid` for the diagonal (detailed timing mm, falling back to
+  bytes 21–22 cm); Hub rows only (no panel page and no tray item), proposed format
+  `"{display-name} — {w} × {h} · {Hz} Hz · {scale} % · {diag}″"` *(user decisions 2026-12-07)*.
+- **Tests:** Mutter `GetCurrentState` parsing; EDID blobs (detailed timing mm, bytes 21–22 cm
+  fallback, malformed/missing EDID) → diagonal; Hub row formatting; `MonitorsChanged` refresh.
+- **Evidence:** attached monitor row matches Mutter `DisplayConfig` and EDID diagonal in the Hub
+  menu without polling.
 
 ### Plan 08 — Temperature alerts
 - **Scope:** wire `HotAlertPolicy` (Plan 01) to the CPU package sensor (90 °C, margin 5) and to phones

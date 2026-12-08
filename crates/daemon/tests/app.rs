@@ -1,10 +1,11 @@
 use statsbar_core::battery::{BatteryInfo, ChargeStatus};
+use statsbar_core::bluetooth::{BluetoothState, ConnectedDevice, Power};
 use statsbar_core::cpu::CoreTicks;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::memory::MemInfo;
-use statsbar_core::schedule::ReaderId::{self, Battery, Cpu, Fan, Gpu, Memory, Network};
+use statsbar_core::schedule::ReaderId::{self, Battery, Bluetooth, Cpu, Fan, Gpu, Memory, Network};
 use statsbar_core::throughput::Sample;
-use statsbard::app::{App, BatteryLabel, READERS};
+use statsbard::app::{App, BatteryLabel, BluetoothLabel, READERS};
 use statsbard::config::{Config, Items};
 use statsbard::summary;
 
@@ -93,6 +94,7 @@ fn a_hidden_item_is_never_read() {
                 fan: false,
                 network: false,
                 gpu: false,
+                bluetooth: false,
             },
             ..Config::default()
         },
@@ -198,8 +200,18 @@ fn power_saver_moves_the_next_wake_to_five_seconds() {
 #[test]
 fn every_item_is_due_at_start_in_hub_order() {
     let app = App::new(Config::default(), false);
-    assert_eq!(app.due(0), READERS.to_vec());
-    assert_eq!(READERS, [Cpu, Memory, Battery, Fan, Network, Gpu]);
+    assert_eq!(
+        app.due(0),
+        READERS
+            .into_iter()
+            .filter(|id| id.is_polled())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        READERS,
+        [Cpu, Memory, Battery, Fan, Network, Gpu, Bluetooth]
+    );
+    assert!(app.bluetooth_needs_read());
 }
 
 #[test]
@@ -380,6 +392,7 @@ fn the_overview_has_a_dash_for_shown_items_without_a_value() {
             "Battery 76 % · Discharging",
             "Network —",
             "GPU —",
+            "Bluetooth —",
         ]
     );
 }
@@ -454,4 +467,91 @@ fn gpu_first_sample_sets_baseline_and_second_updates_label_with_max_engine() {
     assert!(!app.toggle(ReaderId::Gpu));
     assert!(app.gpu().is_none());
     assert!(!app.due(100 * SECOND).contains(&Gpu));
+}
+
+fn bluetooth(power: Power, batteries: &[Option<u8>]) -> BluetoothState {
+    BluetoothState {
+        power,
+        devices: batteries
+            .iter()
+            .enumerate()
+            .map(|(index, &battery_percent)| ConnectedDevice {
+                address: format!("02:00:00:00:00:0{index}"),
+                name: format!("Device {index}"),
+                icon: "input-mouse-symbolic".to_owned(),
+                battery_percent,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn bluetooth_is_read_when_needed_never_by_the_timer_and_relabels_on_power_or_count() {
+    let mut app = only(&[ReaderId::Bluetooth]);
+    assert!(app.bluetooth_needs_read(), "a shown item reads at once");
+    assert_eq!(app.next_wake_nanos(), None, "BlueZ signals, not the timer");
+    assert!(app.due(u64::MAX).is_empty());
+
+    assert_eq!(
+        app.record_bluetooth(0, bluetooth(Power::On, &[Some(60)])),
+        Some(BluetoothLabel {
+            power: Power::On,
+            connected: 1,
+        })
+    );
+    assert!(!app.bluetooth_needs_read());
+    assert_eq!(app.rows(ReaderId::Bluetooth), ["Device 0 · 60 %"]);
+
+    assert_eq!(
+        app.record_bluetooth(SECOND, bluetooth(Power::On, &[Some(55)])),
+        None,
+        "a battery change redraws rows, not the item"
+    );
+    assert_eq!(app.rows(ReaderId::Bluetooth), ["Device 0 · 55 %"]);
+
+    assert_eq!(
+        app.record_bluetooth(2 * SECOND, bluetooth(Power::Off, &[])),
+        Some(BluetoothLabel {
+            power: Power::Off,
+            connected: 0,
+        })
+    );
+    assert_eq!(app.rows(ReaderId::Bluetooth), ["Bluetooth is off"]);
+    assert_eq!(
+        summary::hub_rows(&app.overview()),
+        ["Bluetooth off"],
+        "the hub follows"
+    );
+
+    // The page's Refresh asks for a read on the next pass.
+    app.set_page_open(ReaderId::Bluetooth, true);
+    assert!(app.refresh(ReaderId::Bluetooth, 3 * SECOND));
+    assert!(app.bluetooth_needs_read());
+
+    // Hidden with its page closed: nothing is read and the state goes.
+    app.set_page_open(ReaderId::Bluetooth, false);
+    app.toggle(ReaderId::Bluetooth);
+    assert!(!app.is_read(ReaderId::Bluetooth));
+    assert!(!app.bluetooth_needs_read());
+    assert_eq!(app.bluetooth(), None);
+}
+
+#[test]
+fn a_hidden_bluetooth_items_page_reads_on_open_forgets_on_close_and_reads_on_reopen() {
+    let mut app = only(&[]);
+    assert!(!app.bluetooth_needs_read());
+    app.set_page_open(ReaderId::Bluetooth, true);
+    assert!(app.bluetooth_needs_read());
+    app.record_bluetooth(0, bluetooth(Power::On, &[None]));
+    assert!(!app.bluetooth_needs_read());
+    assert_eq!(app.rows(ReaderId::Bluetooth), ["Device 0"]);
+    app.set_page_open(ReaderId::Bluetooth, false);
+    assert_eq!(app.bluetooth(), None);
+    assert!(!app.bluetooth_needs_read());
+    // Reopening keeps `last_read_nanos`, but `forget` cleared `bluetooth`, so it reads again.
+    app.set_page_open(ReaderId::Bluetooth, true);
+    assert!(app.bluetooth_needs_read());
+    app.record_bluetooth(SECOND, bluetooth(Power::On, &[Some(70)]));
+    assert!(!app.bluetooth_needs_read());
+    assert_eq!(app.rows(ReaderId::Bluetooth), ["Device 0 · 70 %"]);
 }

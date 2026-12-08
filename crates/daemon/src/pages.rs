@@ -351,8 +351,8 @@ impl Pages {
                 }
             }
             // The CPU table already follows every reading; battery details are static; GPU rescan
-            // lives on `Readers`.
-            Page::Cpu | Page::Battery | Page::Gpu => {}
+            // lives on `Readers`; Bluetooth's Refresh is `App::refresh` → `Daemon::sync_bluetooth`.
+            Page::Cpu | Page::Battery | Page::Gpu | Page::Bluetooth => {}
         }
     }
 
@@ -366,7 +366,7 @@ impl Pages {
                 self.next_net_generation += 1;
                 self.network = None;
             }
-            Page::Gpu => {}
+            Page::Gpu | Page::Bluetooth => {}
         }
     }
 }

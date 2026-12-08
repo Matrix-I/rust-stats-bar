@@ -2,6 +2,7 @@
 //! due, and whether a new sample changes a label. The event loop does the reading and drawing.
 
 use statsbar_core::battery::{BatteryFigures, BatteryInfo, ChargeStatus};
+use statsbar_core::bluetooth::{BluetoothState, Power};
 use statsbar_core::cpu::{CoreTicks, CpuLoad};
 use statsbar_core::fan::{self, FanSpeed};
 use statsbar_core::gpu::{EngineUsage, FdInfoClient, total_memory_bytes};
@@ -16,22 +17,24 @@ use crate::config::Config;
 use crate::summary::{self, Entry, Overview, percent};
 
 /// Every metric, in the order of the hub's rows and switches and of the items' first spawn.
-pub const READERS: [ReaderId; 6] = [
+pub const READERS: [ReaderId; 7] = [
     ReaderId::Cpu,
     ReaderId::Memory,
     ReaderId::Battery,
     ReaderId::Fan,
     ReaderId::Network,
     ReaderId::Gpu,
+    ReaderId::Bluetooth,
 ];
 
 /// Every page the panel can open.
-pub const PAGES: [Page; 5] = [
+pub const PAGES: [Page; 6] = [
     Page::Cpu,
     Page::Memory,
     Page::Battery,
     Page::Network,
     Page::Gpu,
+    Page::Bluetooth,
 ];
 
 /// A refresh sooner than this after the last read is ignored: the next read is under a second
@@ -46,6 +49,7 @@ pub fn readers_of(page: Page) -> &'static [ReaderId] {
         Page::Battery => &[ReaderId::Battery, ReaderId::Fan],
         Page::Network => &[ReaderId::Network],
         Page::Gpu => &[ReaderId::Gpu],
+        Page::Bluetooth => &[ReaderId::Bluetooth],
     }
 }
 
@@ -57,6 +61,7 @@ pub fn pages_for_reader(id: ReaderId) -> &'static [Page] {
         ReaderId::Battery | ReaderId::Fan => &[Page::Battery],
         ReaderId::Network => &[Page::Network],
         ReaderId::Gpu => &[Page::Gpu],
+        ReaderId::Bluetooth => &[Page::Bluetooth],
     }
 }
 
@@ -68,6 +73,7 @@ pub fn menu_page_of(id: ReaderId) -> Option<Page> {
         ReaderId::Battery | ReaderId::Fan => Some(Page::Battery),
         ReaderId::Network => Some(Page::Network),
         ReaderId::Gpu => Some(Page::Gpu),
+        ReaderId::Bluetooth => Some(Page::Bluetooth),
     }
 }
 
@@ -87,6 +93,22 @@ pub struct BatteryLabel {
     pub percent: u8,
     /// Only the kernel's `Charging` status shows the bolt.
     pub charging: bool,
+}
+
+/// What the Bluetooth item's icon and title show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BluetoothLabel {
+    pub power: Power,
+    pub connected: usize,
+}
+
+impl BluetoothLabel {
+    pub fn of(state: &BluetoothState) -> BluetoothLabel {
+        BluetoothLabel {
+            power: state.power,
+            connected: state.devices.len(),
+        }
+    }
 }
 
 /// The network figures of the last sample.
@@ -113,8 +135,8 @@ pub struct App {
     pub launch_at_login: bool,
     pub power_saver: bool,
     /// Indexed by `slot`.
-    readers: [ReaderState; 6],
-    failing: [bool; 6],
+    readers: [ReaderState; 7],
+    failing: [bool; 7],
     cpu_previous: Option<Vec<CoreTicks>>,
     cpu: Option<CpuLoad>,
     cpu_label: Option<u8>,
@@ -131,6 +153,8 @@ pub struct App {
     gpu_previous: Option<(u64, Vec<FdInfoClient>)>,
     gpu: Option<GpuStatus>,
     gpu_label: Option<u8>,
+    bluetooth: Option<BluetoothState>,
+    bluetooth_label: Option<BluetoothLabel>,
 }
 
 /// Where `id` sits in `READERS`, and in every per-reader array.
@@ -142,6 +166,7 @@ pub fn slot(id: ReaderId) -> usize {
         ReaderId::Fan => 3,
         ReaderId::Network => 4,
         ReaderId::Gpu => 5,
+        ReaderId::Bluetooth => 6,
     }
 }
 
@@ -171,7 +196,7 @@ impl App {
             config,
             launch_at_login,
             power_saver: false,
-            failing: [false; 6],
+            failing: [false; 7],
             cpu_previous: None,
             cpu: None,
             cpu_label: None,
@@ -187,6 +212,8 @@ impl App {
             gpu_previous: None,
             gpu: None,
             gpu_label: None,
+            bluetooth: None,
+            bluetooth_label: None,
         }
     }
 
@@ -198,6 +225,15 @@ impl App {
     pub fn is_read(&self, id: ReaderId) -> bool {
         let state = &self.readers[slot(id)];
         state.visible || state.page_open
+    }
+
+    /// Whether Bluetooth is shown or watched and needs an immediate read: before its first read,
+    /// after a Refresh, or when a hidden item's page reopens (`set_page_open` keeps
+    /// `last_read_nanos` while `forget` clears `self.bluetooth`).
+    pub fn bluetooth_needs_read(&self) -> bool {
+        let state = &self.readers[slot(ReaderId::Bluetooth)];
+        (state.visible || state.page_open)
+            && (state.last_read_nanos.is_none() || self.bluetooth.is_none())
     }
 
     /// Records whether someone watches the page. A hidden item's page starts from a fresh sample
@@ -278,6 +314,7 @@ impl App {
                 self.gpu_previous = None;
                 self.gpu = None;
             }
+            ReaderId::Bluetooth => self.bluetooth = None,
         }
     }
 
@@ -289,6 +326,7 @@ impl App {
             ReaderId::Fan => self.fan_label = None,
             ReaderId::Network => self.network_label = None,
             ReaderId::Gpu => self.gpu_label = None,
+            ReaderId::Bluetooth => self.bluetooth_label = None,
         }
     }
 
@@ -391,6 +429,19 @@ impl App {
         changed(&mut self.gpu_label, value)
     }
 
+    /// Takes BlueZ's current state. Returns the new label when the power state or the number of
+    /// connected devices changed; a battery change only changes the rows.
+    pub fn record_bluetooth(
+        &mut self,
+        now_nanos: u64,
+        state: BluetoothState,
+    ) -> Option<BluetoothLabel> {
+        self.mark_read(ReaderId::Bluetooth, now_nanos);
+        let label = BluetoothLabel::of(&state);
+        self.bluetooth = Some(state);
+        changed(&mut self.bluetooth_label, label)
+    }
+
     /// A failed read still counts as a read, so a broken file is retried each interval, not in a
     /// busy loop. Returns true for the first failure in a row, which is the one worth logging.
     pub fn record_error(&mut self, id: ReaderId, now_nanos: u64) -> bool {
@@ -422,6 +473,10 @@ impl App {
         self.gpu.as_ref()
     }
 
+    pub fn bluetooth(&self) -> Option<&BluetoothState> {
+        self.bluetooth.as_ref()
+    }
+
     /// What the hub shows: each metric hidden, waiting for its first value, or with it.
     pub fn overview(&self) -> Overview<'_> {
         let items = &self.config.items;
@@ -435,6 +490,7 @@ impl App {
                 items.gpu,
                 self.gpu().and_then(|status| status.usage.as_ref()),
             ),
+            bluetooth: Entry::of(items.bluetooth, self.bluetooth()),
         }
     }
 
@@ -449,6 +505,7 @@ impl App {
                 .network()
                 .map(|status| summary::network_rows(status.interface.as_deref(), &status.reading)),
             ReaderId::Gpu => self.gpu().map(summary::gpu_rows),
+            ReaderId::Bluetooth => self.bluetooth().map(summary::bluetooth_rows),
         }
         .unwrap_or_default()
     }

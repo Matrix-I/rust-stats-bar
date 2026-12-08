@@ -89,3 +89,28 @@ fn a_last_read_near_the_end_of_time_saturates_instead_of_wrapping() {
     assert!(due(u64::MAX - 1, false, &readers).is_empty());
     assert_eq!(next_wake_nanos(false, &readers), Some(u64::MAX));
 }
+
+#[test]
+fn bluetooth_is_never_on_the_timer() {
+    assert!(!ReaderId::Bluetooth.is_polled());
+    for id in [
+        ReaderId::Cpu,
+        ReaderId::Memory,
+        ReaderId::Battery,
+        ReaderId::Fan,
+        ReaderId::Network,
+        ReaderId::Gpu,
+    ] {
+        assert!(id.is_polled(), "{id:?}");
+    }
+    for (visible, page_open, power_saver) in [
+        (true, false, false),
+        (false, true, false),
+        (true, true, true),
+    ] {
+        let state = reader(ReaderId::Bluetooth, visible, page_open, None);
+        assert_eq!(interval_nanos(&state, power_saver), None);
+        assert!(due(u64::MAX, power_saver, &[state]).is_empty());
+        assert_eq!(next_wake_nanos(power_saver, &[state]), None);
+    }
+}

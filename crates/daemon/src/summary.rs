@@ -1,6 +1,7 @@
 //! The text of the tray menus and titles.
 
 use statsbar_core::battery::{BatteryFigures, Estimate};
+use statsbar_core::bluetooth::{BluetoothState, Power};
 use statsbar_core::cpu::CpuLoad;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::format::{fmt_bytes, fmt_gb, fmt_minutes, fmt_rate, rounded_int};
@@ -8,7 +9,7 @@ use statsbar_core::gpu::EngineUsage;
 use statsbar_core::memory::MemoryBuckets;
 use statsbar_core::throughput::Reading;
 
-use crate::app::GpuStatus;
+use crate::app::{BluetoothLabel, GpuStatus};
 use crate::config::Items;
 
 /// A whole percent for a label or a row: rounded, then clamped to what the label can draw.
@@ -145,6 +146,32 @@ pub fn gpu_rows(status: &GpuStatus) -> Vec<String> {
     rows
 }
 
+/// One row per connected device, or one saying why there is none.
+pub fn bluetooth_rows(state: &BluetoothState) -> Vec<String> {
+    match state.power {
+        Power::Unavailable => vec!["Bluetooth unavailable".to_owned()],
+        Power::Off => vec!["Bluetooth is off".to_owned()],
+        Power::On if state.devices.is_empty() => vec!["No connected devices".to_owned()],
+        Power::On => state
+            .devices
+            .iter()
+            .map(|device| match device.battery_percent {
+                Some(percent) => format!("{} · {percent} %", device.name),
+                None => device.name.clone(),
+            })
+            .collect(),
+    }
+}
+
+/// The item's title, also the hub's row.
+pub fn bluetooth_title(label: BluetoothLabel) -> String {
+    match label.power {
+        Power::Unavailable => "Bluetooth unavailable".to_owned(),
+        Power::Off => "Bluetooth off".to_owned(),
+        Power::On => format!("Bluetooth {} connected", label.connected),
+    }
+}
+
 /// What the hub shows for one metric.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Entry<T> {
@@ -178,6 +205,7 @@ pub struct Overview<'a> {
     pub fan: Entry<&'a FanSpeed>,
     pub network: Entry<&'a Reading>,
     pub gpu: Entry<&'a EngineUsage>,
+    pub bluetooth: Entry<&'a BluetoothState>,
 }
 
 impl Overview<'_> {
@@ -190,13 +218,14 @@ impl Overview<'_> {
             fan: Entry::waiting(items.fan),
             network: Entry::waiting(items.network),
             gpu: Entry::waiting(items.gpu),
+            bluetooth: Entry::waiting(items.bluetooth),
         }
     }
 }
 
 /// The hub's rows. A hidden metric is not read, so it has no row.
 pub fn hub_rows(overview: &Overview) -> Vec<String> {
-    let mut rows = Vec::with_capacity(6);
+    let mut rows = Vec::with_capacity(7);
     push(&mut rows, "CPU", overview.cpu, |load| {
         format!("CPU {} %", percent(load.usage_percent()))
     });
@@ -217,6 +246,9 @@ pub fn hub_rows(overview: &Overview) -> Vec<String> {
     push(&mut rows, "Network", overview.network, network_title);
     push(&mut rows, "GPU", overview.gpu, |usage| {
         format!("GPU {} %", percent(usage.max_percent()))
+    });
+    push(&mut rows, "Bluetooth", overview.bluetooth, |state| {
+        bluetooth_title(BluetoothLabel::of(state))
     });
     rows
 }
