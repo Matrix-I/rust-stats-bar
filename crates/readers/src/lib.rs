@@ -10,6 +10,7 @@
 pub mod battery;
 pub mod cpu;
 pub mod cpu_details;
+pub mod display;
 pub mod fan;
 pub mod gpu;
 mod hwmon;
