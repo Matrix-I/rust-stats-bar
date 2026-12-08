@@ -138,7 +138,7 @@
   - `statsbar_core::display::edid_diagonal_inches(bytes: &[u8]) -> Option<f64>`
   - `statsbar_core::display::active_displays<F: FnMut(&str) -> Option<f64>>(monitors: &[RawMonitor], logical: &[LogicalMonitor], diagonal: F) -> Vec<Display>`
 
-- [ ] **Step 1.1: Write failing unit tests in `crates/core/tests/display.rs`**
+- [x] **Step 1.1: Write failing unit tests in `crates/core/tests/display.rs`**
 
 Create `crates/core/tests/display.rs`:
 
@@ -476,7 +476,7 @@ fn active_displays_omits_inactive_invalid_and_duplicate_entries_and_skips_inacti
 }
 ```
 
-- [ ] **Step 1.2: Run the test, expect FAIL**
+- [x] **Step 1.2: Run the test, expect FAIL**
 
 Run:
 ```bash
@@ -484,7 +484,7 @@ cargo test -p statsbar-core --test display
 ```
 Expected: FAIL to compile (`unresolved import statsbar_core::display`).
 
-- [ ] **Step 1.3: Implement `crates/core/src/display.rs` and export it in `crates/core/src/lib.rs`**
+- [x] **Step 1.3: Implement `crates/core/src/display.rs` and export it in `crates/core/src/lib.rs`**
 
 Create `crates/core/src/display.rs`:
 
@@ -666,7 +666,7 @@ pub mod display;
 pub mod fan;
 ```
 
-- [ ] **Step 1.4: Run tests, purity gate, fmt, and clippy — expect PASS**
+- [x] **Step 1.4: Run tests, purity gate, fmt, and clippy — expect PASS**
 
 Run:
 ```bash
@@ -677,7 +677,7 @@ cargo clippy -p statsbar-core --all-targets -- -D warnings
 ```
 Expected: all 6 tests in `display` pass, `core purity: ok`, fmt and clippy clean.
 
-- [ ] **Step 1.5: Commit checkpoint**
+- [x] **Step 1.5: Commit checkpoint**
 
 Ready to commit: `crates/core/src/display.rs crates/core/src/lib.rs crates/core/tests/display.rs` — `"feat(core): add EDID diagonal parser and Mutter display state reduction"`
 
@@ -698,7 +698,7 @@ Ready to commit: `crates/core/src/display.rs crates/core/src/lib.rs crates/core/
   - `statsbar_readers::display::read_edid(root: &Path, connector: &str) -> Option<Vec<u8>>`
   - `statsbar_readers::display::read_edid_diagonal(root: &Path, connector: &str) -> Option<f64>`
 
-- [ ] **Step 2.1: Write failing integration tests in `crates/readers/tests/display.rs`**
+- [x] **Step 2.1: Write failing integration tests in `crates/readers/tests/display.rs`**
 
 Create `crates/readers/tests/display.rs`:
 
@@ -801,7 +801,7 @@ fn handles_missing_drm_truncated_edid_and_invalid_connector_names() {
 }
 ```
 
-- [ ] **Step 2.2: Run the test, expect FAIL**
+- [x] **Step 2.2: Run the test, expect FAIL**
 
 Run:
 ```bash
@@ -809,7 +809,7 @@ cargo test -p statsbar-readers --test display
 ```
 Expected: FAIL to compile (`unresolved import statsbar_readers::display`).
 
-- [ ] **Step 2.3: Implement `crates/readers/src/display.rs` and export it in `crates/readers/src/lib.rs`**
+- [x] **Step 2.3: Implement `crates/readers/src/display.rs` and export it in `crates/readers/src/lib.rs`**
 
 Create `crates/readers/src/display.rs`:
 
@@ -886,7 +886,7 @@ pub mod display;
 pub mod fan;
 ```
 
-- [ ] **Step 2.4: Run tests, fmt, and clippy — expect PASS**
+- [x] **Step 2.4: Run tests, fmt, and clippy — expect PASS**
 
 Run:
 ```bash
@@ -896,7 +896,7 @@ cargo clippy -p statsbar-readers --all-targets -- -D warnings
 ```
 Expected: all 3 integration tests pass, fmt and clippy clean.
 
-- [ ] **Step 2.5: Commit checkpoint**
+- [x] **Step 2.5: Commit checkpoint**
 
 Ready to commit: `crates/readers/src/display.rs crates/readers/src/lib.rs crates/readers/tests/display.rs` — `"feat(readers): read DRM sysfs EDID base block for display diagonals"`
 
@@ -923,7 +923,7 @@ Ready to commit: `crates/readers/src/display.rs crates/readers/src/lib.rs crates
   - `statsbard::display::parse_state(state: &CurrentState) -> (Vec<RawMonitor>, Vec<LogicalMonitor>)`
   - `statsbard::display::DisplayWatch::{start, start_at, next_change, read, read_with_timeout}`
 
-- [ ] **Step 3.1: Create shared stand-in Mutter mock in `crates/daemon/tests/mock_display/mod.rs` and failing tests in `crates/daemon/tests/display.rs`**
+- [x] **Step 3.1: Create shared stand-in Mutter mock in `crates/daemon/tests/mock_display/mod.rs` and failing tests in `crates/daemon/tests/display.rs`** — deviated: `zbus 5.19.0` exposes `MatchRule::path_spec()` (`PathSpec::Path(path)`) instead of `.path()`
 
 Create `crates/daemon/tests/mock_display/mod.rs`:
 
@@ -1511,7 +1511,7 @@ fn watch_ends_when_the_bus_disconnects() {
 }
 ```
 
-- [ ] **Step 3.2: Run the test, expect FAIL**
+- [x] **Step 3.2: Run the test, expect FAIL**
 
 Run:
 ```bash
@@ -1519,7 +1519,7 @@ cargo test -p statsbard --test display
 ```
 Expected: FAIL to compile (`unresolved import statsbard::display`).
 
-- [ ] **Step 3.3: Implement `crates/daemon/src/display.rs` and export it in `crates/daemon/src/lib.rs`**
+- [x] **Step 3.3: Implement `crates/daemon/src/display.rs` and export it in `crates/daemon/src/lib.rs`**
 
 Create `crates/daemon/src/display.rs`:
 
@@ -1741,7 +1741,7 @@ pub mod display;
 pub mod fsutil;
 ```
 
-- [ ] **Step 3.4: Run tests, fmt, and clippy — expect PASS**
+- [x] **Step 3.4: Run tests, fmt, and clippy — expect PASS**
 
 Run:
 ```bash
@@ -1751,7 +1751,7 @@ cargo clippy -p statsbard --all-targets -- -D warnings
 ```
 Expected: all 5 tests in `display` pass, fmt and clippy clean.
 
-- [ ] **Step 3.5: Commit checkpoint**
+- [x] **Step 3.5: Commit checkpoint**
 
 Ready to commit: `crates/daemon/src/display.rs crates/daemon/src/lib.rs crates/daemon/tests/mock_display/mod.rs crates/daemon/tests/display.rs` — `"feat(daemon): add signal-driven Mutter DisplayConfig watch and parser"`
 
@@ -1774,7 +1774,7 @@ Ready to commit: `crates/daemon/src/display.rs crates/daemon/src/lib.rs crates/d
   - `statsbard::summary::display_rows(displays: &[Display]) -> Vec<String>`
   - `statsbard::tray::Hub.displays: Vec<String>` (rendered in its own section below metric overview rows and above `Show …` switches, hidden when empty)
 
-- [ ] **Step 4.1: Add failing unit tests in `crates/daemon/tests/summary.rs` and `crates/daemon/tests/tray.rs`**
+- [x] **Step 4.1: Add failing unit tests in `crates/daemon/tests/summary.rs` and `crates/daemon/tests/tray.rs`**
 
 In `crates/daemon/tests/summary.rs`, import `statsbar_core::display::Display` and `display_row, display_rows` from `statsbard::summary`, and append:
 
@@ -1899,7 +1899,7 @@ fn hub_menu_with_hidden_metrics_and_active_displays_has_no_leading_separator() {
 }
 ```
 
-- [ ] **Step 4.2: Run the tests, expect FAIL**
+- [x] **Step 4.2: Run the tests, expect FAIL**
 
 Run:
 ```bash
@@ -1907,7 +1907,7 @@ cargo test -p statsbard --test summary --test tray
 ```
 Expected: FAIL to compile (`display_row` / `display_rows` not found in `statsbard::summary`; no field `displays` on `Hub`).
 
-- [ ] **Step 4.3: Implement `display_row`/`display_rows` in `crates/daemon/src/summary.rs` and `Hub.displays` in `crates/daemon/src/tray.rs`**
+- [x] **Step 4.3: Implement `display_row`/`display_rows` in `crates/daemon/src/summary.rs` and `Hub.displays` in `crates/daemon/src/tray.rs`**
 
 In `crates/daemon/src/summary.rs`, add `use statsbar_core::display::Display;` at the top and append:
 
@@ -1978,7 +1978,7 @@ In `Hub::menu(&self)`:
         for id in READERS {
 ```
 
-- [ ] **Step 4.4: Run tests, fmt, and clippy — expect PASS**
+- [x] **Step 4.4: Run tests, fmt, and clippy — expect PASS**
 
 Run:
 ```bash
@@ -1988,7 +1988,7 @@ cargo clippy -p statsbard --all-targets -- -D warnings
 ```
 Expected: all tests in `summary` and `tray` pass (including existing empty-displays Hub layout tests), fmt and clippy clean.
 
-- [ ] **Step 4.5: Commit checkpoint**
+- [x] **Step 4.5: Commit checkpoint**
 
 Ready to commit: `crates/daemon/src/summary.rs crates/daemon/src/tray.rs crates/daemon/tests/summary.rs crates/daemon/tests/tray.rs` — `"feat(daemon): format display rows and show display section in Hub menu"`
 
@@ -2011,7 +2011,7 @@ Ready to commit: `crates/daemon/src/summary.rs crates/daemon/src/tray.rs crates/
 - Produces:
   - `statsbard` connects a second `zbus::Connection` to the session bus (`internal_executor(false)`), ticks both system and session executors on the main loop, refreshes Hub display rows on startup and on `MonitorsChanged` / `NameOwnerChanged`, hides the display section when Mutter is absent/fails or reports 0 active displays, and keeps `THREADS = ["async-io", "statsbar-worker", "statsbard", "statsbard"]`.
 
-- [ ] **Step 5.1: Write failing real-binary integration tests in `crates/daemon/tests/daemon_ipc.rs`**
+- [x] **Step 5.1: Write failing real-binary integration tests in `crates/daemon/tests/daemon_ipc.rs`** — deviated: appended `.expect("dbusmenu signal")` to `stream.next().await.expect("bus stays up")` to satisfy `unused_must_use` under `-D warnings`
 
 In `crates/daemon/tests/daemon_ipc.rs`, add `mod mock_display;` beside `mod mock_bluez;` at line 5, import `zbus::message::Type` and `zbus::{MatchRule, MessageStream}`, and append two tests at the end of the file:
 
@@ -2252,7 +2252,7 @@ fn hub_hides_displays_when_mutter_is_absent_and_recovers_when_mutter_appears() {
 }
 ```
 
-- [ ] **Step 5.2: Run the new tests, expect FAIL**
+- [x] **Step 5.2: Run the new tests, expect FAIL**
 
 Run:
 ```bash
@@ -2261,7 +2261,7 @@ cargo test -p statsbard --test daemon_ipc hub_hides_displays_when_mutter_is_abse
 ```
 Expected: FAIL (`hub_shows_active_displays...` fails because `menu[1..5]` has `["", "Show CPU", ...]` with no display row; `hub_hides_displays...` times out waiting for `"Studio Display..."`).
 
-- [ ] **Step 5.3: Wire session bus, `DisplayWatch`, and Hub display rows into `crates/daemon/src/run.rs`**
+- [x] **Step 5.3: Wire session bus, `DisplayWatch`, and Hub display rows into `crates/daemon/src/run.rs`**
 
 In `crates/daemon/src/run.rs`:
 
@@ -2498,7 +2498,7 @@ Handle the two new `Wake` arms:
     }
 ```
 
-- [ ] **Step 5.4: Run full daemon tests, fmt, and clippy — expect PASS**
+- [x] **Step 5.4: Run full daemon tests, fmt, and clippy — expect PASS**
 
 Run:
 ```bash
@@ -2509,7 +2509,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 ```
 Expected: all `daemon_ipc` tests (both new display tests and all existing CPU/Memory/GPU/Bluetooth tests) pass, full workspace tests pass, fmt and clippy clean.
 
-- [ ] **Step 5.5: Commit checkpoint**
+- [x] **Step 5.5: Commit checkpoint**
 
 Ready to commit: `crates/daemon/src/run.rs crates/daemon/tests/daemon_ipc.rs` — `"feat(daemon): wire session-bus DisplayWatch into main loop and Hub"`
 
@@ -2529,7 +2529,7 @@ Ready to commit: `crates/daemon/src/run.rs crates/daemon/tests/daemon_ipc.rs` �
 
 RED: n/a — no executable behavior, checked by `./scripts/check.sh`, release build/dependency audit, and live E2E evidence against real Mutter and DRM sysfs.
 
-- [ ] **Step 6.1: Run full verification suite and release dependency audit**
+- [x] **Step 6.1: Run full verification suite and release dependency audit**
 
 Run:
 ```bash
@@ -2542,7 +2542,7 @@ Expected:
 - `cargo tree -p statsbard` shows zero `gtk4`, `gdk4`, `libadwaita`, or `tokio` crates and no newly added dependencies.
 - Note CI parity: `.github/workflows/ci.yml` installs `dbus-daemon` and runs `./scripts/check.sh`, so all new unit and private-bus integration tests run in CI.
 
-- [ ] **Step 6.2: Run live end-to-end check against real Mutter `DisplayConfig` and `/sys/class/drm/card1-eDP-1/edid`**
+- [x] **Step 6.2: Run live end-to-end check against real Mutter `DisplayConfig` and `/sys/class/drm/card1-eDP-1/edid`** — noted: desktop screen was locked (`ubuntu-appindicators` `INACTIVE`), so live SNI registration used a temporary stand-in `org.kde.StatusNotifierWatcher` while querying the real `org.gnome.Mutter.DisplayConfig` and `/sys/class/drm/card1-eDP-1/edid`
 
 Start the release `statsbard` against the live GNOME session bus in an isolated temporary `XDG_CONFIG_HOME` / `XDG_RUNTIME_DIR` (with all metric items hidden or default, and ensure no other `statsbard` is running first), then inspect:
 1. Live Mutter state (`gdbus call --session --dest org.gnome.Mutter.DisplayConfig --object-path /org/gnome/Mutter/DisplayConfig --method org.gnome.Mutter.DisplayConfig.GetCurrentState`) and `/sys/class/drm/card1-eDP-1/edid` (128 bytes, `309 × 173 mm` → `13.9″`).
@@ -2553,7 +2553,7 @@ Start the release `statsbard` against the live GNOME session bus in an isolated 
 6. Stop `statsbard` cleanly and remove the temporary directory.
 7. Report any step not exercised live on host (e.g. physical HDMI/DP external monitor hotplug if none is attached) explicitly as verified by `tests/display.rs` and `tests/daemon_ipc.rs`.
 
-- [ ] **Step 6.3: Write `docs/spikes/2026-12-08-07b-displays-e2e.md` and update `docs/plans/2026-11-16-rust-statsbar-roadmap.md`**
+- [x] **Step 6.3: Write `docs/spikes/2026-12-08-07b-displays-e2e.md` and update `docs/plans/2026-11-16-rust-statsbar-roadmap.md`**
 
 - Create `docs/spikes/2026-12-08-07b-displays-e2e.md` recording the exact commands, live Hub menu rows, Mutter/EDID figures, thread list, idle PSS, no-polling `syscr` numbers, stderr check, and any unverified live steps.
 - Update `docs/plans/2026-11-16-rust-statsbar-roadmap.md`:
@@ -2561,13 +2561,13 @@ Start the release `statsbard` against the live GNOME session bus in an isolated 
   - update Plan 07b with the plan link (`docs/plans/2026-12-08-rust-statsbar-07b-displays.md`), confirmed decisions (2026-12-08), and recorded E2E evidence link;
   - move `*(next)*` to Plan 08 — Temperature alerts.
 
-- [ ] **Step 6.4: Final gate**
+- [x] **Step 6.4: Final gate**
 
 1. Read the full `git diff` (and untracked files): confirm nothing unrelated, no debug output, no TODOs, no commented-out code, no secrets.
 2. Re-run `./scripts/check.sh` after the doc edits; quote exact command and results.
 3. Run the self-review checklist (requirements, edge cases, concurrency, error paths, performance, security, robustness, naming/APIs, tests, design).
 4. Run `code-review-strict` on the branch and address or report every finding.
 
-- [ ] **Step 6.5: Commit checkpoint**
+- [x] **Step 6.5: Commit checkpoint**
 
 Ready to commit: `docs/spikes/2026-12-08-07b-displays-e2e.md docs/plans/2026-11-16-rust-statsbar-roadmap.md docs/plans/2026-12-08-rust-statsbar-07b-displays.md` — `"docs: record Plan 07b displays E2E evidence and update roadmap"`
