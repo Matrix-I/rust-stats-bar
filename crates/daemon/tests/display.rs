@@ -5,15 +5,15 @@ mod mock_display;
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::io::{BufRead, BufReader, ErrorKind};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
 use futures_lite::future;
 use mock_display::{MockDisplay, logical, mode, monitor, state};
 use statsbar_core::display::{Display, DisplayMode, EDID_BASE_LEN, LogicalMonitor, RawMonitor};
-use statsbard::display::{CurrentState, DisplayWatch, INTERFACE, OBJECT_PATH, parse_state, rules};
+use statsbard::display::{CurrentState, DisplayWatch, OBJECT_PATH, parse_state, rules};
 use zbus::interface;
 use zbus::zvariant::OwnedValue;
 
@@ -34,8 +34,13 @@ struct TempTree(PathBuf);
 
 impl TempTree {
     fn new(name: &str) -> TempTree {
-        let dir = std::env::temp_dir().join(format!("sbard-disp-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("display-{}-{name}", std::process::id()));
+        match fs::remove_dir_all(&dir) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => panic!("clearing {}: {error}", dir.display()),
+        }
         fs::create_dir_all(&dir).expect("create temp root");
         TempTree(dir)
     }
@@ -187,26 +192,17 @@ fn parse_state_extracts_current_modes_display_names_and_logical_monitors() {
 
 #[test]
 fn rules_subscribe_to_monitors_changed_and_name_owner_changed() {
-    let rules = rules(TEST_DEST).expect("build rules");
-    assert_eq!(rules.len(), 2);
+    let rules: Vec<String> = rules(TEST_DEST)
+        .expect("build rules")
+        .iter()
+        .map(ToString::to_string)
+        .collect();
     assert_eq!(
-        rules[0].interface().map(|iface| iface.as_str()),
-        Some(INTERFACE)
-    );
-    assert_eq!(
-        rules[0].member().map(|member| member.as_str()),
-        Some("MonitorsChanged")
-    );
-    assert_eq!(
-        match rules[0].path_spec() {
-            Some(zbus::match_rule::PathSpec::Path(path)) => Some(path.as_str()),
-            _ => None,
-        },
-        Some(OBJECT_PATH)
-    );
-    assert_eq!(
-        rules[1].member().map(|member| member.as_str()),
-        Some("NameOwnerChanged")
+        rules,
+        [
+            "type='signal',sender='io.github.MatrixI.TestDisplayConfig',interface='org.gnome.Mutter.DisplayConfig',member='MonitorsChanged',path='/org/gnome/Mutter/DisplayConfig'",
+            "type='signal',sender='org.freedesktop.DBus',interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='io.github.MatrixI.TestDisplayConfig'",
+        ]
     );
 }
 

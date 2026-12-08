@@ -52,6 +52,9 @@ const SETUP_TIMEOUT: Duration = Duration::from_secs(5);
 const CALL_TIMEOUT: Duration = Duration::from_secs(1);
 /// Clicks come at human speed; a few slots absorb a double click while the loop is reading.
 const COMMAND_CAPACITY: usize = 8;
+/// Ticks one bus executor may run back-to-back before yielding so a signal burst on one bus
+/// cannot starve the other bus or the main event loop.
+const BUS_TICK_BUDGET: usize = 64;
 
 /// Runs `call`, giving up after `timeout`, so a hung bus or watcher is reported by name instead
 /// of stalling the loop.
@@ -147,15 +150,23 @@ pub async fn run() -> Result<(), BoxError> {
     let session = connect_session_bus().await;
 
     let work = daemon.run(receiver, system.as_ref(), session.as_ref());
-    let drive = future::or(drive_bus(system.as_ref()), drive_bus(session.as_ref()));
-    future::or(work, drive).await
+    let drive = future::race(drive_bus(system.as_ref()), drive_bus(session.as_ref()));
+    future::race(work, drive).await
 }
 
 async fn drive_bus(connection: Option<&zbus::Connection>) -> Result<(), BoxError> {
     match connection {
-        Some(connection) => loop {
-            connection.executor().tick().await;
-        },
+        Some(connection) => {
+            let mut ticks = 0usize;
+            loop {
+                connection.executor().tick().await;
+                ticks += 1;
+                if ticks >= BUS_TICK_BUDGET {
+                    ticks = 0;
+                    future::yield_now().await;
+                }
+            }
+        }
         None => future::pending().await,
     }
 }

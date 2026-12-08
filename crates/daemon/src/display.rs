@@ -14,7 +14,7 @@ use std::time::Duration;
 use async_io::Timer;
 use futures_lite::{StreamExt, future};
 use statsbar_core::display::{Display, DisplayMode, LogicalMonitor, RawMonitor, active_displays};
-use statsbar_readers::display::read_edid_diagonal;
+use statsbar_readers::display::DrmEdidIndex;
 use zbus::message::Type;
 use zbus::zvariant::OwnedValue;
 use zbus::{MatchRule, MessageStream};
@@ -205,8 +205,11 @@ impl DisplayWatch {
         })
         .await?;
         let (monitors, logical) = parse_state(&state);
+        let mut edid_index: Option<DrmEdidIndex> = None;
         Ok(active_displays(&monitors, &logical, |connector| {
-            read_edid_diagonal(root, connector)
+            edid_index
+                .get_or_insert_with(|| DrmEdidIndex::scan(root))
+                .read_diagonal(connector)
         }))
     }
 }

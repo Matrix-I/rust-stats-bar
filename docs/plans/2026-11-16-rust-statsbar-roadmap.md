@@ -432,13 +432,13 @@ task. "Evidence" is what its end-to-end check must show.
   Display, active_displays}`.
 - **Tests:** EDID base block (header/checksum validation, DTD mm priority, bytes 21–22 cm fallback,
   extension blocks, malformed inputs) and active-display reduction/ordering (`core/tests/display.rs`,
-  6); multi-card DRM sysfs EDID reading and path-traversal safety (`readers/tests/display.rs`, 3);
+  6); multi-card DRM sysfs EDID reading and path-traversal safety (`readers/tests/display.rs`, 4);
   Mutter `GetCurrentState` parsing, `MonitorsChanged` burst coalescing, `NameOwnerChanged`, timeouts,
   and match-rule drop (`daemon/tests/display.rs`, 5); Hub display row formatting and menu section
   layout (`daemon/tests/summary.rs`, `daemon/tests/tray.rs`); real-binary live refresh, Mutter
   absent→present recovery, and 4-thread invariant (`daemon/tests/daemon_ipc.rs`).
 - **Evidence:** [the end-to-end run](../spikes/2026-12-08-07b-displays-e2e.md). `./scripts/check.sh`
-  passed (502 Rust tests, `core purity: ok`, `clicks: all 28 passed`, `hooks: all 13 passed`,
+  passed (503 Rust tests, `core purity: ok`, `clicks: all 28 passed`, `hooks: all 13 passed`,
   `install-extension: all passed`); no `gtk4`/`gdk4`/`libadwaita`/`tokio` or new dependencies in
   `statsbard`. Against live GNOME Shell 50.1 `org.gnome.Mutter.DisplayConfig` and
   `/sys/class/drm/card1-eDP-1/edid` (128 B, `309 × 173 mm` → `13.9″`), `statsbar-hub` exposed
@@ -447,9 +447,10 @@ task. "Evidence" is what its end-to-end check must show.
   metric items were hidden). Daemon kept 5 threads (`statsbard` ×2, `async-io`, `blocking-1`,
   `statsbar-worker`) at `Pss 4276 kB` (default) / `3588 kB` (hidden), empty stderr (`0` bytes), and
   `delta_syscr = 0` over 5 s idle with hidden items and no panel. Physical external monitor hotplug
-  and unlocked GNOME panel visual inspection were not run live (covered by `tests/display.rs` and
-  `tests/daemon_ipc.rs`). CI installs `dbus-daemon` and runs `./scripts/check.sh`, covering all new
-  unit and private-bus tests.
+  (covered by `tests/display.rs` and `tests/daemon_ipc.rs`) and unlocked GNOME panel visual
+  inspection (live run used a temporary StatusNotifierWatcher while the screen was locked) were not
+  run live. CI installs `dbus-daemon` and runs `./scripts/check.sh`, covering all new unit and
+  private-bus tests.
 
 ### Plan 08 — Temperature alerts *(next)*
 - **Scope:** wire `HotAlertPolicy` (Plan 01) to the CPU package sensor (90 °C, margin 5) and to phones

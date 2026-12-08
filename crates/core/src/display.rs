@@ -5,6 +5,8 @@
 //! come from the 128-byte EDID base block: first Detailed Timing Descriptor with non-zero mm
 //! dimensions, falling back to Basic Display Parameters bytes 21–22 (cm).
 
+use std::collections::{HashMap, HashSet};
+
 /// Size of an EDID 1.3/1.4 base block in bytes.
 pub const EDID_BASE_LEN: usize = 128;
 
@@ -107,18 +109,24 @@ pub fn active_displays<F>(
 where
     F: FnMut(&str) -> Option<f64>,
 {
+    let mut by_connector: HashMap<&str, &RawMonitor> = HashMap::with_capacity(monitors.len());
+    for monitor in monitors {
+        by_connector
+            .entry(monitor.connector.as_str())
+            .or_insert(monitor);
+    }
     let mut displays = Vec::new();
-    let mut seen: Vec<&str> = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
 
     for group in logical {
         if !group.scale.is_finite() || group.scale <= 0.0 {
             continue;
         }
         for connector in &group.connectors {
-            if seen.contains(&connector.as_str()) {
+            if seen.contains(connector.as_str()) {
                 continue;
             }
-            let Some(monitor) = monitors.iter().find(|m| m.connector == *connector) else {
+            let Some(&monitor) = by_connector.get(connector.as_str()) else {
                 continue;
             };
             let Some(mode) = monitor.current_mode else {
@@ -131,7 +139,7 @@ where
             {
                 continue;
             }
-            seen.push(connector.as_str());
+            seen.insert(connector.as_str());
             let name = monitor
                 .display_name
                 .as_deref()
