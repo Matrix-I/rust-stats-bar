@@ -1,7 +1,8 @@
 //! The daemon's event loop, on the main thread. One timer serves every reader. Menu clicks
-//! arrive from the hub, power-profile changes from the system bus, and the panel's requests from
-//! the socket. The single `zbus` connection the daemon owns is ticked here, not on a thread of its
-//! own (spike S2).
+//! arrive from the hub, system-bus updates from the system connection, display updates from the
+//! session connection, and the panel's requests from the socket. The `zbus` connections the daemon
+//! owns (system and session) are both ticked here on the main thread, not on threads of their own
+//! (spike S2).
 
 use std::error::Error;
 use std::future::Future;
@@ -13,6 +14,7 @@ use async_channel::{Receiver, Sender, WeakSender};
 use futures_lite::{StreamExt, future};
 use ksni::{Handle, TrayMethods};
 use statsbar_core::bluetooth::{BluetoothState, Power};
+use statsbar_core::display::Display;
 use statsbar_core::ipc::{Event, GpuPage, Page};
 use statsbar_core::network::NetworkInfo;
 use statsbar_core::schedule::ReaderId;
@@ -29,6 +31,7 @@ use crate::app::{
 };
 use crate::bluez::BluetoothWatch;
 use crate::config::Items;
+use crate::display::DisplayWatch;
 use crate::ipc::{Change, Options, Server};
 use crate::launch::Launcher;
 use crate::nm::NetworkWatch;
@@ -141,21 +144,25 @@ pub async fn run() -> Result<(), BoxError> {
     .await?;
 
     let system = connect_system_bus().await;
+    let session = connect_session_bus().await;
 
-    let work = daemon.run(receiver, system.as_ref());
-    let drive = async {
-        match &system {
-            Some(connection) => loop {
-                connection.executor().tick().await;
-            },
-            None => future::pending().await,
-        }
-    };
+    let work = daemon.run(receiver, system.as_ref(), session.as_ref());
+    let drive = future::or(drive_bus(system.as_ref()), drive_bus(session.as_ref()));
     future::or(work, drive).await
 }
 
-/// The daemon's one `zbus` connection, used for power profiles. Any failure, even a malformed
-/// `DBUS_SYSTEM_BUS_ADDRESS`, leaves power saver off (requirement 6) instead of stopping the daemon.
+async fn drive_bus(connection: Option<&zbus::Connection>) -> Result<(), BoxError> {
+    match connection {
+        Some(connection) => loop {
+            connection.executor().tick().await;
+        },
+        None => future::pending().await,
+    }
+}
+
+/// The daemon's system-bus `zbus` connection, used for power profiles, NetworkManager, and BlueZ.
+/// Any failure, even a malformed `DBUS_SYSTEM_BUS_ADDRESS`, leaves power saver off (requirement 6)
+/// instead of stopping the daemon.
 async fn connect_system_bus() -> Option<zbus::Connection> {
     let builder = match zbus::connection::Builder::system() {
         Ok(builder) => builder.internal_executor(false),
@@ -172,6 +179,29 @@ async fn connect_system_bus() -> Option<zbus::Connection> {
         }
         Err(error) => {
             eprintln!("statsbard: {error}; power saver stays off");
+            None
+        }
+    }
+}
+
+/// The daemon's session-bus `zbus` connection, used for Mutter `DisplayConfig`. Any failure
+/// leaves displays empty instead of stopping the daemon.
+async fn connect_session_bus() -> Option<zbus::Connection> {
+    let builder = match zbus::connection::Builder::session() {
+        Ok(builder) => builder.internal_executor(false),
+        Err(error) => {
+            eprintln!("statsbard: no session bus address, displays unavailable: {error}");
+            return None;
+        }
+    };
+    match bounded("session bus connect", SETUP_TIMEOUT, builder.build()).await {
+        Ok(Ok(connection)) => Some(connection),
+        Ok(Err(error)) => {
+            eprintln!("statsbard: no session bus, displays unavailable: {error}");
+            None
+        }
+        Err(error) => {
+            eprintln!("statsbard: {error}; displays unavailable");
             None
         }
     }
@@ -225,7 +255,17 @@ enum Wake {
     NetworkEnded,
     BluetoothChanged,
     BluetoothEnded,
+    DisplaysChanged,
+    DisplaysEnded,
     Worker(WorkerResult),
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct HubShown {
+    rows: Vec<String>,
+    displays: Vec<String>,
+    items: Items,
+    launch_at_login: bool,
 }
 
 struct Daemon {
@@ -236,7 +276,7 @@ struct Daemon {
     /// loop still ends, once the hub and every item have dropped their senders.
     commands: WeakSender<Command>,
     launcher: Launcher,
-    hub_shown: Option<(Vec<String>, Items, bool)>,
+    hub_shown: Option<HubShown>,
     /// Indexed by `app::slot`.
     items: [Option<Handle<MetricItem>>; 7],
     readers: Readers,
@@ -249,6 +289,8 @@ struct Daemon {
     nm_info: Option<NetworkInfo>,
     last_primary: Option<String>,
     last_interface: Option<String>,
+    displays: Vec<Display>,
+    displays_failing: bool,
 }
 
 fn page_slot(page: Page) -> usize {
@@ -291,6 +333,8 @@ impl Daemon {
             nm_info: None,
             last_primary: None,
             last_interface: None,
+            displays: Vec::new(),
+            displays_failing: false,
         };
         for id in READERS {
             if daemon.app.is_visible(id) {
@@ -304,6 +348,7 @@ impl Daemon {
         &mut self,
         commands: Receiver<Command>,
         system: Option<&zbus::Connection>,
+        session: Option<&zbus::Connection>,
     ) -> Result<(), BoxError> {
         let mut profiles = match system {
             Some(connection) => {
@@ -355,6 +400,30 @@ impl Daemon {
             },
             None => None,
         };
+
+        let mut display_watch = match session {
+            Some(connection) => match bounded(
+                "display watch",
+                SETUP_TIMEOUT,
+                DisplayWatch::start(connection),
+            )
+            .await
+            {
+                Ok(Ok(watch)) => Some(watch),
+                Ok(Err(error)) => {
+                    eprintln!("statsbard: watching displays failed: {error}");
+                    None
+                }
+                Err(error) => {
+                    eprintln!("statsbard: {error}");
+                    None
+                }
+            },
+            None => None,
+        };
+        if display_watch.is_some() {
+            self.read_displays(display_watch.as_ref(), session).await;
+        }
 
         let mut bluetooth: Option<BluetoothWatch> = None;
         let start = Instant::now();
@@ -421,6 +490,15 @@ impl Daemon {
                     None => Wake::BluetoothEnded,
                 }
             };
+            let disp_watch = async {
+                let Some(watch) = display_watch.as_mut() else {
+                    return future::pending().await;
+                };
+                match watch.next_change().await {
+                    Some(()) => Wake::DisplaysChanged,
+                    None => Wake::DisplaysEnded,
+                }
+            };
             let worker_done = async {
                 match worker.recv().await {
                     Some(result) => Wake::Worker(result),
@@ -434,12 +512,16 @@ impl Daemon {
                     profile,
                     future::or(
                         panel,
-                        future::or(net_watch, future::or(bt_watch, worker_done)),
+                        future::or(
+                            net_watch,
+                            future::or(bt_watch, future::or(disp_watch, worker_done)),
+                        ),
                     ),
                 ),
             );
             // Bound first, so the futures (and their borrows of `profiles`, `nm`, `bluetooth`,
-            // `server`, and `worker`) are gone before the arms below change any of them.
+            // `display_watch`, `server`, and `worker`) are gone before the arms below change any
+            // of them.
             let wake = race_events_before_timer(events, timer).await;
             match wake {
                 Wake::Timer => {}
@@ -480,6 +562,14 @@ impl Daemon {
                     bluetooth = None;
                     self.show_bluetooth(elapsed_nanos(start), BluetoothState::unavailable())
                         .await;
+                }
+                Wake::DisplaysChanged => {
+                    self.read_displays(display_watch.as_ref(), session).await;
+                }
+                Wake::DisplaysEnded => {
+                    eprintln!("statsbard: display updates ended");
+                    display_watch = None;
+                    self.displays.clear();
                 }
                 Wake::Worker(result) => {
                     let now = elapsed_nanos(start);
@@ -595,6 +685,34 @@ impl Daemon {
         let redraw = self.app.record_bluetooth(now, state).map(bluetooth_look);
         self.refresh_item(ReaderId::Bluetooth, redraw).await;
         self.publish(Page::Bluetooth, now);
+    }
+
+    /// Reads active displays from Mutter and their EDID diagonals. Logs once per outage and
+    /// clears stale rows on failure so the Hub hides the section until Mutter returns.
+    async fn read_displays(
+        &mut self,
+        watch: Option<&DisplayWatch>,
+        session: Option<&zbus::Connection>,
+    ) {
+        match (watch, session) {
+            (Some(watch), Some(connection)) => {
+                match watch.read(connection, &self.files.root).await {
+                    Ok(displays) => {
+                        self.displays = displays;
+                        self.displays_failing = false;
+                    }
+                    Err(error) => {
+                        self.displays.clear();
+                        if !std::mem::replace(&mut self.displays_failing, true) {
+                            eprintln!("statsbard: reading displays failed: {error}");
+                        }
+                    }
+                }
+            }
+            _ => {
+                self.displays.clear();
+            }
+        }
     }
 
     /// Reads one metric, records it, and redraws its item.
@@ -862,19 +980,21 @@ impl Daemon {
     }
 
     async fn refresh_hub(&mut self) {
-        let shown = (
-            summary::hub_rows(&self.app.overview()),
-            self.app.config.items.clone(),
-            self.app.launch_at_login,
-        );
+        let shown = HubShown {
+            rows: summary::hub_rows(&self.app.overview()),
+            displays: summary::display_rows(&self.displays),
+            items: self.app.config.items.clone(),
+            launch_at_login: self.app.launch_at_login,
+        };
         if self.hub_shown.as_ref() == Some(&shown) {
             return;
         }
-        let (rows, items, launch_at_login) = shown.clone();
+        let next = shown.clone();
         let delivered = update(&self.hub, "hub update", move |hub: &mut Hub| {
-            hub.rows = rows;
-            hub.items = items;
-            hub.launch_at_login = launch_at_login;
+            hub.rows = next.rows;
+            hub.displays = next.displays;
+            hub.items = next.items;
+            hub.launch_at_login = next.launch_at_login;
         })
         .await;
         // Only a delivered update counts as shown, so a timed-out one is retried next pass.
