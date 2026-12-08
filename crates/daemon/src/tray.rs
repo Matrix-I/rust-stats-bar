@@ -237,6 +237,7 @@ fn send(commands: &Sender<Command>, command: Command) {
 
 pub struct Hub {
     pub rows: Vec<String>,
+    pub displays: Vec<String>,
     pub items: Items,
     pub launch_at_login: bool,
     commands: Sender<Command>,
@@ -249,6 +250,7 @@ impl Hub {
             // change the layout, which makes ksni renumber every menu id and lose a click sent
             // with an old one.
             rows: summary::hub_rows(&Overview::waiting(&items)),
+            displays: Vec::new(),
             items,
             launch_at_login,
             commands,
@@ -291,6 +293,10 @@ impl ksni::Tray for Hub {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let mut menu: Vec<MenuItem<Self>> = self.rows.iter().map(|text| row(text)).collect();
         if !menu.is_empty() {
+            menu.push(MenuItem::Separator);
+        }
+        if !self.displays.is_empty() {
+            menu.extend(self.displays.iter().map(|text| row(text)));
             menu.push(MenuItem::Separator);
         }
         for id in READERS {

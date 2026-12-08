@@ -3,6 +3,7 @@
 use statsbar_core::battery::{BatteryFigures, Estimate};
 use statsbar_core::bluetooth::{BluetoothState, Power};
 use statsbar_core::cpu::CpuLoad;
+use statsbar_core::display::Display;
 use statsbar_core::fan::FanSpeed;
 use statsbar_core::format::{fmt_bytes, fmt_gb, fmt_minutes, fmt_rate, rounded_int};
 use statsbar_core::gpu::EngineUsage;
@@ -259,4 +260,28 @@ fn push<T>(rows: &mut Vec<String>, name: &str, entry: Entry<T>, text: impl FnOnc
         Entry::Waiting => rows.push(format!("{name} —")),
         Entry::Value(value) => rows.push(text(value)),
     }
+}
+
+/// One active display row for the Hub menu:
+/// `"{name} — {w} × {h} · {Hz} Hz · {scale} % · {diag}″"`, omitting the diagonal when absent.
+pub fn display_row(display: &Display) -> String {
+    let hz = rounded_int(display.refresh_hz).max(0);
+    let scale = rounded_int(display.scale * 100.0).max(0);
+    match display
+        .diagonal_inches
+        .filter(|inches| inches.is_finite() && *inches > 0.0)
+    {
+        Some(diag) => format!(
+            "{} — {} × {} · {hz} Hz · {scale} % · {diag:.1}″",
+            display.name, display.width, display.height
+        ),
+        None => format!(
+            "{} — {} × {} · {hz} Hz · {scale} %",
+            display.name, display.width, display.height
+        ),
+    }
+}
+
+pub fn display_rows(displays: &[Display]) -> Vec<String> {
+    displays.iter().map(display_row).collect()
 }
